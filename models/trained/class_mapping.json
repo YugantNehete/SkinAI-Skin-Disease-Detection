@@ -1,0 +1,10 @@
+{
+    "Benign epidermal proliferations": 0,
+    "Benign melanocytic proliferations": 1,
+    "Benign soft tissue proliferations - Fibro-histiocytic": 2,
+    "Benign soft tissue proliferations - Vascular": 3,
+    "Indeterminate epidermal proliferations": 4,
+    "Malignant adnexal epithelial proliferations - Follicular": 5,
+    "Malignant epidermal proliferations": 6,
+    "Malignant melanocytic proliferations (Melanoma)": 7
+}

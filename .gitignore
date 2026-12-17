@@ -1,0 +1,44 @@
+
+# Python cache and compiled files
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Local environment variables and secrets
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# SQLite databases and backups
+*.db
+*.sqlite
+*.sqlite3
+
+# Patient data and generated files
+data/
+uploads/
+/reports/
+*.pdf
+
+# Raw and temporary files
+.tmp.*/
+*.log
+project_structure.txt
+
+# IDE and operating system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Old backup source files
+*_before_*.py
+
+# Trained model - temporarily excluded pending license review
+*.pth

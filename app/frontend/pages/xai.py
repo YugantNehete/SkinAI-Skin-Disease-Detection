@@ -49,6 +49,13 @@ sidebar_navigation()
 
 def resolve_file(path):
 
+    """
+    Resolve an image path safely.
+
+    Supports absolute paths and paths relative to
+    the SkinAI project directory.
+    """
+
     if not path:
         return None
 
@@ -59,12 +66,17 @@ def resolve_file(path):
         )
 
         if not file_path.is_absolute():
+
             file_path = PROJECT_ROOT / file_path
 
+        file_path = file_path.resolve()
+
         if file_path.is_file():
+
             return file_path
 
     except (OSError, ValueError, TypeError):
+
         pass
 
     return None
@@ -72,27 +84,46 @@ def resolve_file(path):
 
 def safe_confidence(value):
 
+    """
+    Convert confidence to a safe numeric value.
+
+    SkinAI backend confidence values are displayed
+    as percentages.
+    """
+
     try:
 
         number = float(value)
 
         if not (number >= 0 and number < float("inf")):
+
             return 0.0
 
-        return number
+        return max(
+            0.0,
+            min(100.0, number)
+        )
 
     except (ValueError, TypeError):
+
         return 0.0
 
 
-def prepare_comparison_image(image_path, size=(500, 400)):
+def prepare_comparison_image(
+    image_path,
+    size=(500, 400)
+):
 
     """
-    Fit the image inside a fixed-size canvas.
-    Both images use identical dimensions without stretching.
+    Fit an image inside a fixed-size canvas.
+
+    Both original image and heatmap receive identical
+    canvas dimensions without stretching the image.
     """
 
-    image = Image.open(image_path).convert("RGB")
+    with Image.open(image_path) as source:
+
+        image = source.convert("RGB")
 
     image.thumbnail(
         size,
@@ -106,11 +137,57 @@ def prepare_comparison_image(image_path, size=(500, 400)):
     )
 
     x = (size[0] - image.width) // 2
+
     y = (size[1] - image.height) // 2
 
-    canvas.paste(image, (x, y))
+    canvas.paste(
+        image,
+        (x, y)
+    )
 
     return canvas
+
+
+def get_prediction_probability(item):
+
+    """
+    Read a prediction probability from the backend.
+
+    IMPORTANT:
+    SkinAI's stored prediction values are already
+    percentages. Do not multiply values below 1 by 100.
+
+    Example:
+        99.60  -> 99.60%
+        0.2812 -> 0.2812%
+        0.0666 -> 0.0666%
+    """
+
+    probability = (
+        item.get("probability")
+        if item.get("probability") is not None
+        else item.get("confidence")
+    )
+
+    try:
+
+        probability = float(probability)
+
+        if not (
+            probability >= 0
+            and probability < float("inf")
+        ):
+
+            return None
+
+        return max(
+            0.0,
+            min(100.0, probability)
+        )
+
+    except (ValueError, TypeError):
+
+        return None
 
 
 # ============================================================
@@ -132,6 +209,7 @@ result = st.session_state.get("last_analysis")
 
 patient_id = st.session_state.get("last_patient_id")
 
+
 if not isinstance(result, dict):
 
     st.info(
@@ -146,15 +224,24 @@ if not isinstance(result, dict):
 # ANALYSIS INFORMATION
 # ============================================================
 
-prediction = result.get("prediction", "N/A")
+prediction = result.get(
+    "prediction",
+    "N/A"
+)
 
 confidence = safe_confidence(
     result.get("confidence", 0)
 )
 
-model = result.get("model", "ViT-B/16")
+model = result.get(
+    "model",
+    "ViT-B/16"
+)
 
-analysis_id = result.get("analysis_id", "N/A")
+analysis_id = result.get(
+    "analysis_id",
+    "N/A"
+)
 
 
 # ============================================================
@@ -167,16 +254,27 @@ original_image_path = (
     or result.get("uploaded_image_path")
 )
 
-original_image = resolve_file(original_image_path)
+original_image = resolve_file(
+    original_image_path
+)
 
 
 # ============================================================
 # HEATMAP PATH
 # ============================================================
 
-heatmap_path = result.get("heatmap_path")
+heatmap_path = result.get(
+    "heatmap_path"
+)
 
-heatmap_file = resolve_file(heatmap_path)
+heatmap_file = resolve_file(
+    heatmap_path
+)
+
+
+# ------------------------------------------------------------
+# FALLBACK HEATMAP SEARCH
+# ------------------------------------------------------------
 
 if heatmap_file is None and original_image_path:
 
@@ -194,9 +292,11 @@ if heatmap_file is None and original_image_path:
         )
 
         if possible_heatmap.is_file():
+
             heatmap_file = possible_heatmap
 
-    except (OSError, ValueError):
+    except (OSError, ValueError, TypeError):
+
         pass
 
 
@@ -206,21 +306,24 @@ if heatmap_file is None and original_image_path:
 
 st.markdown("### 1. Analysis Information")
 
-col1, col2, col3, col4 = st.columns(4)
+col1, col2, col3, col4 = st.columns(
+    4,
+    gap="medium"
+)
 
 col1.metric(
     "Patient ID",
-    patient_id if patient_id else "N/A"
+    str(patient_id) if patient_id else "N/A"
 )
 
 col2.metric(
     "Analysis ID",
-    analysis_id
+    str(analysis_id)
 )
 
 col3.metric(
     "AI Prediction",
-    prediction
+    str(prediction)
 )
 
 col4.metric(
@@ -234,11 +337,14 @@ col4.metric(
 # ============================================================
 
 st.markdown("---")
+
 st.markdown("### 2. AI Model Information")
 
 with st.container(border=True):
 
-    st.markdown(f"**Model:** {model}")
+    st.markdown(
+        f"**Model:** {model}"
+    )
 
     st.write(
         "SkinAI uses a Vision Transformer (ViT-B/16) "
@@ -256,6 +362,7 @@ with st.container(border=True):
 # ============================================================
 
 st.markdown("---")
+
 st.markdown("### 3. Visual Explanation")
 
 st.write(
@@ -263,17 +370,24 @@ st.write(
     "Grad-CAM visualization generated during analysis."
 )
 
-image_col, space_col, heatmap_col = st.columns(
-    [1, 0.18, 1],
+# Two equal-width columns.
+# The normal Streamlit column gap separates the images.
+
+image_col, heatmap_col = st.columns(
+    [1, 1],
     gap="large"
 )
 
 
+# ============================================================
 # ORIGINAL IMAGE
+# ============================================================
 
 with image_col:
 
-    st.markdown("#### 🖼️ Original Skin Image")
+    st.markdown(
+        "#### 🖼️ Original Skin Image"
+    )
 
     if original_image:
 
@@ -287,7 +401,7 @@ with image_col:
             st.image(
                 original_display,
                 caption="Original analyzed image",
-                width=500
+                width="stretch"
             )
 
         except Exception as error:
@@ -299,22 +413,26 @@ with image_col:
     else:
 
         st.warning(
-            "The original image path is not available "
-            "in the current analysis session."
+            "The original image could not be located. "
+            "Please perform a new image analysis."
         )
 
+        if original_image_path:
 
-# EMPTY GAP
+            st.caption(
+                f"Stored image path: {original_image_path}"
+            )
 
-with space_col:
-    st.write("")
 
-
+# ============================================================
 # GRAD-CAM HEATMAP
+# ============================================================
 
 with heatmap_col:
 
-    st.markdown("#### 🧠 Grad-CAM Heatmap")
+    st.markdown(
+        "#### 🧠 Grad-CAM Heatmap"
+    )
 
     if heatmap_file:
 
@@ -328,10 +446,12 @@ with heatmap_col:
             st.image(
                 heatmap_display,
                 caption="Grad-CAM explanation",
-                width=500
+                width="stretch"
             )
 
-            st.success("Grad-CAM heatmap loaded successfully.")
+            st.success(
+                "Grad-CAM heatmap loaded successfully."
+            )
 
         except Exception as error:
 
@@ -346,7 +466,15 @@ with heatmap_col:
         )
 
         if heatmap_path:
-            st.caption(f"Backend path: {heatmap_path}")
+
+            st.caption(
+                f"Backend heatmap path: {heatmap_path}"
+            )
+
+        st.info(
+            "A new analysis may be required if the heatmap "
+            "was not generated or saved successfully."
+        )
 
 
 # ============================================================
@@ -354,6 +482,7 @@ with heatmap_col:
 # ============================================================
 
 st.markdown("---")
+
 st.markdown("### 4. How Grad-CAM Works")
 
 with st.container(border=True):
@@ -385,12 +514,14 @@ with st.container(border=True):
 # ============================================================
 
 st.markdown("---")
+
 st.markdown("### 5. Prediction Probabilities")
 
 all_predictions = result.get(
     "all_predictions",
     []
 )
+
 
 if isinstance(all_predictions, list) and all_predictions:
 
@@ -399,6 +530,7 @@ if isinstance(all_predictions, list) and all_predictions:
     for item in all_predictions:
 
         if not isinstance(item, dict):
+
             continue
 
         class_name = (
@@ -409,41 +541,35 @@ if isinstance(all_predictions, list) and all_predictions:
             or "Unknown"
         )
 
-        probability = (
-            item.get("probability")
-            if item.get("probability") is not None
-            else item.get("confidence")
+        probability = get_prediction_probability(
+            item
         )
 
-        try:
+        if probability is None:
 
-            probability = float(probability)
-
-            if not (probability >= 0 and probability < float("inf")):
-                continue
-
-            if 0 <= probability <= 1:
-                probability *= 100
-
-            probability = max(
-                0,
-                min(100, probability)
-            )
-
-            scores.append({
-                "name": str(class_name),
-                "score": probability
-            })
-
-        except (TypeError, ValueError):
             continue
 
+        scores.append(
+            {
+                "name": str(class_name),
+                "score": probability
+            }
+        )
+
+
     if scores:
+
+        # Sort from highest to lowest probability.
+
+        scores.sort(
+            key=lambda item: item["score"],
+            reverse=True
+        )
 
         for item in scores:
 
             st.markdown(
-                f"**{item['name']} — {item['score']:.2f}%**"
+                f"**{item['name']} — {item['score']:.4f}%**"
             )
 
             st.progress(
@@ -452,7 +578,9 @@ if isinstance(all_predictions, list) and all_predictions:
 
     else:
 
-        st.info("No valid prediction probabilities are available.")
+        st.info(
+            "No valid prediction probabilities are available."
+        )
 
 else:
 
@@ -467,20 +595,32 @@ else:
 # ============================================================
 
 st.markdown("---")
+
 st.markdown("### 6. Analysis Interpretation")
 
 with st.container(border=True):
 
-    st.markdown(f"**Predicted category:** {prediction}")
+    st.markdown(
+        f"**Predicted category:** {prediction}"
+    )
 
-    st.markdown(f"**Model confidence:** {confidence:.2f}%")
+    st.markdown(
+        f"**Model confidence:** {confidence:.2f}%"
+    )
 
-    st.markdown(f"**Model:** {model}")
+    st.markdown(
+        f"**Model:** {model}"
+    )
 
     st.write(
         "The prediction is generated by the trained AI model. "
         "Grad-CAM provides a visual explanation of image regions "
         "contributing to the model output."
+    )
+
+    st.caption(
+        "Model confidence represents the model's output score. "
+        "It does not establish diagnostic certainty."
     )
 
 
@@ -489,4 +629,5 @@ with st.container(border=True):
 # ============================================================
 
 medical_disclaimer()
+
 footer()

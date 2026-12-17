@@ -13,7 +13,7 @@ def apply_skinai_style():
         <style>
 
         /* ==================================================
-           THEME-AWARE GLOBAL COLORS
+           GLOBAL THEME VARIABLES
         ================================================== */
 
         :root {
@@ -21,6 +21,11 @@ def apply_skinai_style():
             --skinai-primary-hover: #193f6b;
             --skinai-border: rgba(128, 128, 128, 0.25);
             --skinai-radius: 13px;
+
+            --skinai-disclaimer-bg: #fff8ed;
+            --skinai-disclaimer-text: #784b17;
+            --skinai-disclaimer-border: #f4d5a8;
+            --skinai-disclaimer-accent: #e9a23b;
         }
 
         .stApp {
@@ -37,9 +42,7 @@ def apply_skinai_style():
         .stApp p,
         .stApp label,
         .stApp span,
-        .stApp li,
-        .stApp small,
-        .stApp div {
+        .stApp li {
             color: inherit;
         }
 
@@ -52,6 +55,7 @@ def apply_skinai_style():
             color: var(--text-color) !important;
             opacity: 0.75;
         }
+
 
         /* ==================================================
            SIDEBAR
@@ -131,6 +135,7 @@ def apply_skinai_style():
             border-left: 4px solid #69b7ff;
         }
 
+
         /* ==================================================
            PAGE HEADERS
         ================================================== */
@@ -141,6 +146,8 @@ def apply_skinai_style():
             color: var(--text-color) !important;
             letter-spacing: -0.7px;
             margin-bottom: 5px;
+            line-height: 1.25;
+            overflow-wrap: anywhere;
         }
 
         .page-subtitle {
@@ -159,6 +166,7 @@ def apply_skinai_style():
             margin-bottom: 14px;
         }
 
+
         /* ==================================================
            CARDS
         ================================================== */
@@ -170,6 +178,7 @@ def apply_skinai_style():
             border: 1px solid var(--skinai-border);
             box-shadow: 0 4px 14px rgba(20, 35, 60, 0.045);
             margin-bottom: 18px;
+            min-width: 0;
         }
 
         .skin-card-title {
@@ -177,38 +186,53 @@ def apply_skinai_style():
             font-weight: 750;
             color: var(--text-color) !important;
             margin-bottom: 8px;
+            line-height: 1.4;
         }
 
         .skin-card-text {
             color: var(--text-color) !important;
-            opacity: 0.75;
+            opacity: 0.85;
             font-size: 14px;
             line-height: 1.65;
         }
 
+
         /* ==================================================
-           METRIC CARDS
+           METRIC CARDS - STREAMLIT THEME AWARE
         ================================================== */
 
         [data-testid="stMetric"] {
-            background: var(--secondary-background-color);
-            border: 1px solid var(--skinai-border);
+            background: var(--secondary-background-color) !important;
+            border: 1px solid var(--skinai-border) !important;
             border-radius: var(--skinai-radius);
             padding: 17px 19px;
             box-shadow: 0 3px 12px rgba(20, 35, 60, 0.04);
+            min-width: 0;
         }
 
         [data-testid="stMetricLabel"],
-        [data-testid="stMetricLabel"] * {
+        [data-testid="stMetricLabel"] *,
+        [data-testid="stMetricLabel"] p {
             color: var(--text-color) !important;
-            opacity: 0.8;
+            font-weight: 700 !important;
+            opacity: 1 !important;
+            white-space: normal !important;
+            overflow-wrap: anywhere;
         }
 
         [data-testid="stMetricValue"],
         [data-testid="stMetricValue"] * {
             color: var(--text-color) !important;
-            font-weight: 800;
+            font-weight: 800 !important;
+            opacity: 1 !important;
+            overflow-wrap: anywhere;
         }
+
+        [data-testid="stMetricDelta"],
+        [data-testid="stMetricDelta"] * {
+            overflow-wrap: anywhere;
+        }
+
 
         /* ==================================================
            BUTTONS
@@ -236,6 +260,7 @@ def apply_skinai_style():
             border-color: var(--skinai-primary-hover) !important;
             color: #ffffff !important;
         }
+
 
         /* ==================================================
            TEXT INPUTS
@@ -270,6 +295,7 @@ def apply_skinai_style():
             background: var(--secondary-background-color);
         }
 
+
         /* ==================================================
            CONTAINERS
         ================================================== */
@@ -280,6 +306,7 @@ def apply_skinai_style():
             border-radius: 14px;
             box-shadow: 0 3px 12px rgba(20, 35, 60, 0.035);
         }
+
 
         /* ==================================================
            RADIO BUTTONS AND CHECKBOXES
@@ -295,6 +322,7 @@ def apply_skinai_style():
             color: var(--text-color) !important;
         }
 
+
         /* ==================================================
            TABLES
         ================================================== */
@@ -304,6 +332,7 @@ def apply_skinai_style():
             border-radius: 11px;
             overflow: hidden;
         }
+
 
         /* ==================================================
            EXPANDERS
@@ -318,6 +347,7 @@ def apply_skinai_style():
             color: var(--text-color) !important;
         }
 
+
         /* ==================================================
            IMAGES
         ================================================== */
@@ -327,6 +357,7 @@ def apply_skinai_style():
             overflow: hidden;
         }
 
+
         /* ==================================================
            ALERTS
         ================================================== */
@@ -335,27 +366,43 @@ def apply_skinai_style():
             border-radius: 10px;
         }
 
+
         /* ==================================================
-           MEDICAL DISCLAIMER - LIGHT MODE
-           Keep existing appearance unchanged
+           MEDICAL DISCLAIMER
         ================================================== */
 
         .medical-disclaimer {
-            background: #fff8ed;
-            border: 1px solid #f4d5a8;
-            border-left: 5px solid #e9a23b;
+            display: block;
+            width: 100%;
+            box-sizing: border-box;
+
+            background: var(--skinai-disclaimer-bg);
+            border: 1px solid var(--skinai-disclaimer-border);
+            border-left: 5px solid var(--skinai-disclaimer-accent);
+
             border-radius: 11px;
-            padding: 18px;
+            padding: 18px 20px;
             margin-top: 25px;
-            color: #784b17 !important;
+            margin-bottom: 15px;
+
+            color: var(--skinai-disclaimer-text) !important;
+
             font-size: 13px;
-            line-height: 1.7;
+            line-height: 1.75;
+            overflow-wrap: anywhere;
         }
 
-        .medical-disclaimer strong,
-        .medical-disclaimer * {
-            color: #784b17 !important;
+        .medical-disclaimer strong {
+            color: var(--skinai-disclaimer-text) !important;
+            font-size: 14px;
+            font-weight: 800;
         }
+
+        .medical-disclaimer p,
+        .medical-disclaimer span {
+            color: var(--skinai-disclaimer-text) !important;
+        }
+
 
         /* ==================================================
            FOOTER
@@ -372,30 +419,44 @@ def apply_skinai_style():
             border-top: 1px solid var(--skinai-border);
         }
 
+
         /* ==================================================
-           DARK MODE OVERRIDES
-           These rules apply only when Streamlit uses dark
-           theme attributes. Light mode remains unchanged.
+           DARK THEME DISCLAIMER
         ================================================== */
+
+        html[data-theme="dark"],
+        body[data-theme="dark"],
+        [data-theme="dark"] {
+            --skinai-disclaimer-bg: #202b3b;
+            --skinai-disclaimer-text: #f4f7fc;
+            --skinai-disclaimer-border: #52647d;
+            --skinai-disclaimer-accent: #f0b34f;
+        }
 
         html[data-theme="dark"] .medical-disclaimer,
         body[data-theme="dark"] .medical-disclaimer,
         [data-theme="dark"] .medical-disclaimer {
             background: #202b3b !important;
             border: 1px solid #52647d !important;
-            border-left: 5px solid #e9a23b !important;
-            color: #ffffff !important;
+            border-left: 5px solid #f0b34f !important;
+            color: #f4f7fc !important;
         }
 
-        html[data-theme="dark"] .medical-disclaimer *,
-        body[data-theme="dark"] .medical-disclaimer *,
-        [data-theme="dark"] .medical-disclaimer * {
-            color: #ffffff !important;
+        html[data-theme="dark"] .medical-disclaimer strong,
+        html[data-theme="dark"] .medical-disclaimer p,
+        html[data-theme="dark"] .medical-disclaimer span,
+        body[data-theme="dark"] .medical-disclaimer strong,
+        body[data-theme="dark"] .medical-disclaimer p,
+        body[data-theme="dark"] .medical-disclaimer span,
+        [data-theme="dark"] .medical-disclaimer strong,
+        [data-theme="dark"] .medical-disclaimer p,
+        [data-theme="dark"] .medical-disclaimer span {
+            color: #f4f7fc !important;
         }
+
 
         /* ==================================================
            DARK MODE TOP TOOLBAR
-           Three-dot menu and Deploy button
         ================================================== */
 
         html[data-theme="dark"] [data-testid="stHeader"],
@@ -456,8 +517,9 @@ def apply_skinai_style():
             stroke: #ffffff !important;
         }
 
+
         /* ==================================================
-           RESPONSIVE
+           RESPONSIVE LAYOUT
         ================================================== */
 
         @media (max-width: 768px) {
@@ -469,6 +531,19 @@ def apply_skinai_style():
             .block-container {
                 padding-left: 1rem;
                 padding-right: 1rem;
+            }
+
+            .skin-card {
+                padding: 16px;
+            }
+
+            [data-testid="stMetric"] {
+                padding: 13px;
+            }
+
+            .medical-disclaimer {
+                padding: 15px;
+                font-size: 12px;
             }
         }
 
@@ -499,6 +574,8 @@ def sidebar_navigation():
             unsafe_allow_html=True
         )
 
+        # WORKSPACE
+
         st.markdown(
             '<div class="sidebar-section">Workspace</div>',
             unsafe_allow_html=True
@@ -509,19 +586,11 @@ def sidebar_navigation():
             label="🏠  Dashboard"
         )
 
+        # CLINICAL TOOLS
+
         st.markdown(
             '<div class="sidebar-section">Clinical Tools</div>',
             unsafe_allow_html=True
-        )
-
-        st.markdown(
-            '<div class="sidebar-section">Environmental Health</div>',
-            unsafe_allow_html=True
-        )
-
-        st.page_link(
-            "pages/weather.py",
-            label="🌤️  Weather & Skin Health"
         )
 
         st.page_link(
@@ -543,6 +612,20 @@ def sidebar_navigation():
             "pages/chatbot.py",
             label="💬  Medical Assistant"
         )
+
+        # ENVIRONMENTAL HEALTH
+
+        st.markdown(
+            '<div class="sidebar-section">Environmental Health</div>',
+            unsafe_allow_html=True
+        )
+
+        st.page_link(
+            "pages/weather.py",
+            label="🌤️  Weather & Skin Health"
+        )
+
+        # RECORDS & MANAGEMENT
 
         st.markdown(
             '<div class="sidebar-section">Records & Management</div>',
@@ -603,6 +686,7 @@ def page_header(title, subtitle=""):
     )
 
     if subtitle:
+
         st.markdown(
             f'<div class="page-subtitle">{subtitle}</div>',
             unsafe_allow_html=True

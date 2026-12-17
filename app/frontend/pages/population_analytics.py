@@ -1,10 +1,11 @@
 
-import streamlit as st
-import requests
-import pandas as pd
-import altair as alt
-
+import math
 from datetime import datetime
+
+import altair as alt
+import pandas as pd
+import requests
+import streamlit as st
 
 from app.frontend.style import (
     apply_skinai_style,
@@ -32,7 +33,6 @@ BACKEND_URL = "http://127.0.0.1:8001"
 
 # ============================================================
 # PAGE-SPECIFIC STYLING
-# Does not modify the shared SkinAI design system.
 # ============================================================
 
 st.markdown(
@@ -61,11 +61,78 @@ st.markdown(
     .population-disclaimer p {
         color: var(--text-color) !important;
     }
-
     </style>
     """,
     unsafe_allow_html=True
 )
+
+
+# ============================================================
+# SAFE DATA HELPERS
+# ============================================================
+
+def safe_text(value, default="Unknown"):
+    if value is None:
+        return default
+
+    try:
+        if pd.isna(value):
+            return default
+    except (TypeError, ValueError):
+        pass
+
+    result = str(value).strip()
+
+    return result if result else default
+
+
+def safe_number(value, default=0.0):
+    if isinstance(value, bool):
+        return default
+
+    try:
+        result = float(value)
+
+        if not math.isfinite(result):
+            return default
+
+        return result
+
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def safe_count(value, default=0):
+    number = safe_number(value, default)
+
+    if number < 0:
+        return default
+
+    return number
+
+
+def safe_records(value):
+    if not isinstance(value, list):
+        return []
+
+    return [
+        item for item in value
+        if isinstance(item, dict)
+    ]
+
+
+def safe_api_data(value):
+    if not isinstance(value, dict):
+        raise ValueError(
+            "The analytics backend returned an invalid response."
+        )
+
+    if value.get("status") != "success":
+        raise ValueError(
+            "The backend returned an unsuccessful analytics response."
+        )
+
+    return value
 
 
 # ============================================================
@@ -77,20 +144,20 @@ def load_population_analytics(params):
 
     response = requests.get(
         f"{BACKEND_URL}/analytics/population",
-        params=params,
+        params=dict(params),
         timeout=30
     )
 
     response.raise_for_status()
 
-    result = response.json()
-
-    if result.get("status") != "success":
+    try:
+        result = response.json()
+    except ValueError as error:
         raise ValueError(
-            "The backend returned an unsuccessful analytics response."
-        )
+            "The analytics backend returned invalid JSON."
+        ) from error
 
-    return result
+    return safe_api_data(result)
 
 
 # ============================================================
@@ -101,13 +168,76 @@ def download_analytics_csv(params):
 
     response = requests.get(
         f"{BACKEND_URL}/analytics/population/export",
-        params=params,
+        params=dict(params),
         timeout=30
     )
 
     response.raise_for_status()
 
-    return response.content
+    content_type = response.headers.get(
+        "Content-Type",
+        ""
+    ).lower()
+
+    content = response.content
+
+    if not content:
+        raise ValueError(
+            "The backend returned an empty export."
+        )
+
+    if "text/csv" not in content_type:
+        raise ValueError(
+            "The backend did not return a CSV file. "
+            "Please check the export endpoint."
+        )
+
+    return content
+
+
+# ============================================================
+# CHART DATA PREPARATION
+# ============================================================
+
+def prepare_chart_dataframe(
+    records,
+    category_column,
+    value_column
+):
+
+    df = pd.DataFrame(safe_records(records))
+
+    required = {
+        category_column,
+        value_column
+    }
+
+    if not required.issubset(df.columns):
+        return pd.DataFrame()
+
+    df = df[
+        [category_column, value_column]
+    ].copy()
+
+    df[category_column] = df[category_column].apply(
+        lambda value: safe_text(value, "")
+    )
+
+    df[value_column] = pd.to_numeric(
+        df[value_column],
+        errors="coerce"
+    )
+
+    df = df.dropna(
+        subset=[category_column, value_column]
+    )
+
+    df = df[
+        (df[category_column] != "")
+        & (df[value_column] >= 0)
+    ]
+
+    return df
 
 
 # ============================================================
@@ -121,37 +251,17 @@ def show_horizontal_chart(
     title
 ):
 
-    if not records:
-        st.info(f"No data available for {title.lower()}.")
-        return
-
-    df = pd.DataFrame(records)
-
-    if (
-        category_column not in df.columns
-        or value_column not in df.columns
-    ):
-        st.warning(
-            f"Unexpected data format for {title}."
-        )
-        return
-
-    df = df[[category_column, value_column]].copy()
-
-    df[value_column] = pd.to_numeric(
-        df[value_column],
-        errors="coerce"
-    )
-
-    df = df.dropna(
-        subset=[category_column, value_column]
+    df = prepare_chart_dataframe(
+        records,
+        category_column,
+        value_column
     )
 
     if df.empty:
-        st.info(f"No valid data available for {title.lower()}.")
+        st.info(
+            f"No valid data available for {title.lower()}."
+        )
         return
-
-    df[category_column] = df[category_column].astype(str)
 
     chart = (
         alt.Chart(df)
@@ -163,6 +273,7 @@ def show_horizontal_chart(
             x=alt.X(
                 f"{value_column}:Q",
                 title="Number of records",
+                scale=alt.Scale(zero=True),
                 axis=alt.Axis(tickMinStep=1)
             ),
             y=alt.Y(
@@ -199,6 +310,7 @@ def show_horizontal_chart(
         use_container_width=True
     )
 
+
 # ============================================================
 # GROUPED HORIZONTAL COMPARISON CHART
 # ============================================================
@@ -211,25 +323,31 @@ def show_grouped_horizontal_chart(
     title
 ):
 
-    if not records:
-        st.info(f"No data available for {title.lower()}.")
-        return
+    df = pd.DataFrame(safe_records(records))
 
-    df = pd.DataFrame(records)
-
-    required_columns = {
+    required = {
         group_column,
         category_column,
         value_column
     }
 
-    if not required_columns.issubset(df.columns):
-        st.warning(f"Unexpected data format for {title}.")
+    if not required.issubset(df.columns):
+        st.warning(
+            f"Unexpected data format for {title}."
+        )
         return
 
     df = df[
         [group_column, category_column, value_column]
     ].copy()
+
+    df[group_column] = df[group_column].apply(
+        lambda value: safe_text(value, "")
+    )
+
+    df[category_column] = df[category_column].apply(
+        lambda value: safe_text(value, "")
+    )
 
     df[value_column] = pd.to_numeric(
         df[value_column],
@@ -244,14 +362,27 @@ def show_grouped_horizontal_chart(
         ]
     )
 
+    df = df[
+        (df[group_column] != "")
+        & (df[category_column] != "")
+        & (df[value_column] >= 0)
+    ]
+
     if df.empty:
-        st.info(f"No valid data available for {title.lower()}.")
+        st.info(
+            f"No valid data available for {title.lower()}."
+        )
         return
 
-    df[group_column] = df[group_column].astype(str)
-    df[category_column] = df[category_column].astype(str)
+    # Aggregate duplicate group/category combinations.
+    df = (
+        df.groupby(
+            [group_column, category_column],
+            as_index=False
+        )[value_column]
+        .sum()
+    )
 
-    # Sort groups by their total number of records.
     group_order = (
         df.groupby(group_column)[value_column]
         .sum()
@@ -266,11 +397,10 @@ def show_grouped_horizontal_chart(
         )
         .encode(
             x=alt.X(
-                f"sum({value_column}):Q",
+                f"{value_column}:Q",
                 title="Number of analyses",
-                axis=alt.Axis(tickMinStep=1)
+                scale=alt.Scale(zero=True)
             ),
-
             y=alt.Y(
                 f"{group_column}:N",
                 title=None,
@@ -280,7 +410,6 @@ def show_grouped_horizontal_chart(
                     labelLimit=250
                 )
             ),
-
             color=alt.Color(
                 f"{category_column}:N",
                 title="Prediction Category",
@@ -290,7 +419,6 @@ def show_grouped_horizontal_chart(
                     labelFontSize=11
                 )
             ),
-
             tooltip=[
                 alt.Tooltip(
                     f"{group_column}:N",
@@ -301,7 +429,7 @@ def show_grouped_horizontal_chart(
                     title="Prediction Category"
                 ),
                 alt.Tooltip(
-                    f"sum({value_column}):Q",
+                    f"{value_column}:Q",
                     title="Number of Analyses"
                 )
             ]
@@ -331,17 +459,19 @@ def show_grouped_horizontal_chart(
 
 def show_dataframe(records):
 
-    if records:
+    records = safe_records(records)
 
-        st.dataframe(
-            pd.DataFrame(records),
-            use_container_width=True,
-            hide_index=True
-        )
-
-    else:
-
+    if not records:
         st.info("No records are available.")
+        return
+
+    df = pd.DataFrame(records)
+
+    st.dataframe(
+        df,
+        use_container_width=True,
+        hide_index=True
+    )
 
 
 # ============================================================
@@ -350,10 +480,33 @@ def show_dataframe(records):
 
 def calculate_percentage(count, total):
 
+    count = safe_count(count)
+    total = safe_count(total)
+
     if total <= 0:
         return 0.0
 
-    return (count / total) * 100
+    return min(
+        (count / total) * 100,
+        100.0
+    )
+
+
+# ============================================================
+# FILTER STATE INITIALIZATION
+# ============================================================
+
+if "population_filters" not in st.session_state:
+    st.session_state.population_filters = {}
+
+if "population_start_date" not in st.session_state:
+    st.session_state.population_start_date = None
+
+if "population_end_date" not in st.session_state:
+    st.session_state.population_end_date = None
+
+if "population_region" not in st.session_state:
+    st.session_state.population_region = "All regions"
 
 
 # ============================================================
@@ -395,9 +548,19 @@ except requests.exceptions.ConnectionError:
 
     st.stop()
 
+except requests.exceptions.Timeout:
+
+    st.error(
+        "The analytics backend took too long to respond."
+    )
+
+    st.stop()
+
 except requests.exceptions.RequestException as error:
 
-    st.error(f"Unable to load analytics: {error}")
+    st.error(
+        f"Unable to load analytics: {error}"
+    )
 
     st.stop()
 
@@ -413,14 +576,26 @@ available_regions = initial_data.get(
     []
 )
 
+if not isinstance(available_regions, list):
+    available_regions = []
 
-# ============================================================
-# FILTER STATE
-# ============================================================
+available_regions = [
+    safe_text(region, "")
+    for region in available_regions
+]
 
-if "population_filters" not in st.session_state:
+available_regions = [
+    region for region in available_regions
+    if region
+]
 
-    st.session_state.population_filters = {}
+available_regions = sorted(
+    set(available_regions)
+)
+
+region_options = [
+    "All regions"
+] + available_regions
 
 
 # ============================================================
@@ -437,6 +612,11 @@ st.caption(
     "is applied."
 )
 
+# Keep the selected region valid if backend options change.
+if st.session_state.population_region not in region_options:
+    st.session_state.population_region = "All regions"
+
+
 with st.form("population_filter_form"):
 
     date_col1, date_col2 = st.columns(2)
@@ -445,7 +625,7 @@ with st.form("population_filter_form"):
 
         start_date = st.date_input(
             "Start symptom-onset date",
-            value=None,
+            value=st.session_state.population_start_date,
             key="population_start_date"
         )
 
@@ -453,13 +633,14 @@ with st.form("population_filter_form"):
 
         end_date = st.date_input(
             "End symptom-onset date",
-            value=None,
+            value=st.session_state.population_end_date,
             key="population_end_date"
         )
 
     selected_region = st.selectbox(
         "Historical symptom region",
-        options=["All regions"] + available_regions
+        options=region_options,
+        key="population_region"
     )
 
     filter_col1, filter_col2 = st.columns(2)
@@ -478,6 +659,10 @@ with st.form("population_filter_form"):
             use_container_width=True
         )
 
+
+# ============================================================
+# APPLY FILTERS
+# ============================================================
 
 if apply_filters:
 
@@ -505,15 +690,29 @@ if apply_filters:
         st.rerun()
 
 
+# ============================================================
+# CLEAR FILTERS
+# ============================================================
+
 if clear_filters:
 
     st.session_state.population_filters = {}
 
+    # Reset widget values before the next rerun.
+    st.session_state.population_start_date = None
+    st.session_state.population_end_date = None
+    st.session_state.population_region = "All regions"
+
     st.rerun()
 
 
-params = st.session_state.population_filters
+# ============================================================
+# ACTIVE FILTERS
+# ============================================================
 
+params = dict(
+    st.session_state.population_filters
+)
 
 if params:
 
@@ -527,7 +726,9 @@ if params:
 
 else:
 
-    st.caption("Showing all available records.")
+    st.caption(
+        "Showing all available records."
+    )
 
 
 # ============================================================
@@ -537,6 +738,22 @@ else:
 try:
 
     data = load_population_analytics(params)
+
+except requests.exceptions.ConnectionError:
+
+    st.error(
+        "Cannot connect to the analytics backend."
+    )
+
+    st.stop()
+
+except requests.exceptions.Timeout:
+
+    st.error(
+        "The filtered analytics request timed out."
+    )
+
+    st.stop()
 
 except requests.exceptions.RequestException as error:
 
@@ -553,9 +770,16 @@ except ValueError as error:
     st.stop()
 
 
-if st.button("🔄 Refresh Analytics"):
+# ============================================================
+# REFRESH ANALYTICS
+# ============================================================
 
-    st.cache_data.clear()
+if st.button(
+    "🔄 Refresh Analytics",
+    use_container_width=False
+):
+
+    load_population_analytics.clear()
 
     st.rerun()
 
@@ -573,22 +797,22 @@ metric1, metric2, metric3, metric4 = st.columns(4)
 metrics = [
     (
         "Patients",
-        data.get("total_patients", 0),
+        safe_count(data.get("total_patients", 0)),
         "Registered in database"
     ),
     (
         "Analyses",
-        data.get("total_analyses", 0),
+        safe_count(data.get("total_analyses", 0)),
         "Matching filters"
     ),
     (
         "Unique Patients",
-        data.get("filtered_unique_patients", 0),
+        safe_count(data.get("filtered_unique_patients", 0)),
         "Represented in results"
     ),
     (
         "Onset Records",
-        data.get("records_with_onset_date", 0),
+        safe_count(data.get("records_with_onset_date", 0)),
         "Reported onset dates"
     )
 ]
@@ -604,7 +828,7 @@ for column, (label, value, description) in zip(
 
             st.metric(
                 label,
-                value
+                int(value) if float(value).is_integer() else value
             )
 
             st.caption(description)
@@ -620,11 +844,13 @@ st.subheader("⚠️ Data Quality and Sample Size")
 
 warnings = data.get("warnings", [])
 
-if warnings:
+if isinstance(warnings, list) and warnings:
 
     for warning in warnings:
 
-        st.warning(warning)
+        st.warning(
+            safe_text(warning, "Data quality warning.")
+        )
 
 else:
 
@@ -641,7 +867,9 @@ st.divider()
 
 st.subheader("📋 Symptom History Data Coverage")
 
-total = data.get("total_analyses", 0)
+total = safe_count(
+    data.get("total_analyses", 0)
+)
 
 coverage_items = [
     (
@@ -660,11 +888,12 @@ coverage_items = [
 
 coverage_columns = st.columns(3)
 
-for column, (label, count) in zip(
+for column, (label, raw_count) in zip(
     coverage_columns,
     coverage_items
 ):
 
+    count = safe_count(raw_count)
     percentage = calculate_percentage(count, total)
 
     with column:
@@ -673,12 +902,12 @@ for column, (label, count) in zip(
 
             st.metric(
                 label,
-                count,
+                int(count) if float(count).is_integer() else count,
                 f"{percentage:.1f}%"
             )
 
             st.progress(
-                min(percentage / 100, 1.0)
+                percentage / 100
             )
 
 st.caption(
@@ -699,55 +928,85 @@ st.caption(
     "not independently confirmed diagnoses."
 )
 
-prediction_data = data.get(
-    "prediction_distribution",
-    []
+prediction_data = safe_records(
+    data.get("prediction_distribution", [])
 )
 
 if prediction_data:
 
     prediction_df = pd.DataFrame(prediction_data)
 
-    prediction_df = prediction_df.rename(
-        columns={
-            "condition": "Prediction Category",
-            "count": "Number of Analyses"
-        }
-    )
+    required = {"condition", "count"}
 
-    prediction_df["Number of Analyses"] = pd.to_numeric(
-        prediction_df["Number of Analyses"],
-        errors="coerce"
-    )
+    if required.issubset(prediction_df.columns):
 
-    prediction_df = prediction_df.dropna(
-        subset=["Number of Analyses"]
-    )
-
-    chart_col, table_col = st.columns([1.4, 1])
-
-    with chart_col:
-
-        show_horizontal_chart(
-            prediction_df.to_dict("records"),
-            "Prediction Category",
-            "Number of Analyses",
-            "Prediction Category Distribution"
+        prediction_df = prediction_df.rename(
+            columns={
+                "condition": "Prediction Category",
+                "count": "Number of Analyses"
+            }
         )
 
-    with table_col:
+        prediction_df["Prediction Category"] = (
+            prediction_df["Prediction Category"].apply(
+                lambda value: safe_text(value, "")
+            )
+        )
 
-        st.markdown("**Prediction Summary**")
+        prediction_df["Number of Analyses"] = pd.to_numeric(
+            prediction_df["Number of Analyses"],
+            errors="coerce"
+        )
 
-        st.dataframe(
-            prediction_df,
-            use_container_width=True,
-            hide_index=True
+        prediction_df = prediction_df.dropna(
+            subset=["Number of Analyses"]
+        )
+
+        prediction_df = prediction_df[
+            (prediction_df["Prediction Category"] != "")
+            & (prediction_df["Number of Analyses"] >= 0)
+        ]
+
+        if not prediction_df.empty:
+
+            chart_col, table_col = st.columns([1.4, 1])
+
+            with chart_col:
+
+                show_horizontal_chart(
+                    prediction_df.to_dict("records"),
+                    "Prediction Category",
+                    "Number of Analyses",
+                    "Prediction Category Distribution"
+                )
+
+            with table_col:
+
+                st.markdown("**Prediction Summary**")
+
+                st.dataframe(
+                    prediction_df,
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+        else:
+
+            st.info(
+                "No valid prediction records match the selected filters."
+            )
+
+    else:
+
+        st.warning(
+            "Prediction distribution data has an unexpected format."
         )
 
 else:
 
-    st.info("No prediction records match the selected filters.")
+    st.info(
+        "No prediction records match the selected filters."
+    )
 
 
 # ============================================================
@@ -762,42 +1021,51 @@ st.caption(
     "Counts represent unique patients, not image analyses."
 )
 
-age_data = data.get(
-    "age_distribution",
-    []
+age_data = safe_records(
+    data.get("age_distribution", [])
 )
 
 if age_data:
 
     age_df = pd.DataFrame(age_data)
 
-    age_df = age_df.rename(
-        columns={
-            "age_group": "Age Group",
-            "patient_count": "Unique Patients"
-        }
-    )
+    if {"age_group", "patient_count"}.issubset(age_df.columns):
 
-    chart_col, table_col = st.columns([1.4, 1])
-
-    with chart_col:
-
-        show_horizontal_chart(
-            age_df.to_dict("records"),
-            "Age Group",
-            "Unique Patients",
-            "Patients by Age Group"
+        age_df = age_df.rename(
+            columns={
+                "age_group": "Age Group",
+                "patient_count": "Unique Patients"
+            }
         )
 
-    with table_col:
+        chart_col, table_col = st.columns([1.4, 1])
 
-        show_dataframe(
-            age_df.to_dict("records")
+        with chart_col:
+
+            show_horizontal_chart(
+                age_df.to_dict("records"),
+                "Age Group",
+                "Unique Patients",
+                "Patients by Age Group"
+            )
+
+        with table_col:
+
+            show_dataframe(
+                age_df.to_dict("records")
+            )
+
+    else:
+
+        st.warning(
+            "Age distribution data has an unexpected format."
         )
 
 else:
 
-    st.info("No age-group data is available.")
+    st.info(
+        "No age-group data is available."
+    )
 
 
 # ============================================================
@@ -808,42 +1076,51 @@ st.divider()
 
 st.subheader("Gender Distribution")
 
-gender_data = data.get(
-    "gender_distribution",
-    []
+gender_data = safe_records(
+    data.get("gender_distribution", [])
 )
 
 if gender_data:
 
     gender_df = pd.DataFrame(gender_data)
 
-    gender_df = gender_df.rename(
-        columns={
-            "gender": "Gender",
-            "patient_count": "Unique Patients"
-        }
-    )
+    if {"gender", "patient_count"}.issubset(gender_df.columns):
 
-    chart_col, table_col = st.columns([1.4, 1])
-
-    with chart_col:
-
-        show_horizontal_chart(
-            gender_df.to_dict("records"),
-            "Gender",
-            "Unique Patients",
-            "Patients by Gender"
+        gender_df = gender_df.rename(
+            columns={
+                "gender": "Gender",
+                "patient_count": "Unique Patients"
+            }
         )
 
-    with table_col:
+        chart_col, table_col = st.columns([1.4, 1])
 
-        show_dataframe(
-            gender_df.to_dict("records")
+        with chart_col:
+
+            show_horizontal_chart(
+                gender_df.to_dict("records"),
+                "Gender",
+                "Unique Patients",
+                "Patients by Gender"
+            )
+
+        with table_col:
+
+            show_dataframe(
+                gender_df.to_dict("records")
+            )
+
+    else:
+
+        st.warning(
+            "Gender distribution data has an unexpected format."
         )
 
 else:
 
-    st.info("No gender data is available.")
+    st.info(
+        "No gender data is available."
+    )
 
 
 # ============================================================
@@ -858,103 +1135,126 @@ st.caption(
     "Based on reported symptom-onset dates, not image-upload dates."
 )
 
-monthly_data = data.get(
-    "monthly_trends",
-    []
+monthly_data = safe_records(
+    data.get("monthly_trends", [])
 )
 
 if monthly_data:
 
     monthly_df = pd.DataFrame(monthly_data)
 
-    monthly_df["month"] = pd.to_datetime(
-        monthly_df["month"],
-        format="%Y-%m",
-        errors="coerce"
-    )
+    if {"month", "count"}.issubset(monthly_df.columns):
 
-    monthly_df["count"] = pd.to_numeric(
-        monthly_df["count"],
-        errors="coerce"
-    )
+        monthly_df["month"] = pd.to_datetime(
+            monthly_df["month"],
+            format="%Y-%m",
+            errors="coerce"
+        )
 
-    monthly_df = monthly_df.dropna(
-        subset=["month", "count"]
-    )
+        monthly_df["count"] = pd.to_numeric(
+            monthly_df["count"],
+            errors="coerce"
+        )
 
-    monthly_df = monthly_df.sort_values("month")
+        monthly_df = monthly_df.dropna(
+            subset=["month", "count"]
+        )
 
-    if len(monthly_df) == 1:
+        monthly_df = monthly_df[
+            monthly_df["count"] >= 0
+        ]
 
-        row = monthly_df.iloc[0]
+        monthly_df = monthly_df.sort_values("month")
 
-        month_label = row["month"].strftime("%B %Y")
+        if len(monthly_df) == 1:
 
-        col1, col2 = st.columns([1, 2])
+            row = monthly_df.iloc[0]
 
-        with col1:
+            month_label = row["month"].strftime("%B %Y")
 
-            with st.container(border=True):
+            col1, col2 = st.columns([1, 2])
 
-                st.metric(
-                    month_label,
-                    int(row["count"])
+            with col1:
+
+                with st.container(border=True):
+
+                    st.metric(
+                        month_label,
+                        int(row["count"])
+                    )
+
+                    st.caption(
+                        "Reported symptom-onset records"
+                    )
+
+            with col2:
+
+                st.info(
+                    "Only one month currently has symptom-onset data. "
+                    "A trend cannot be established until more months "
+                    "contain records."
                 )
 
-                st.caption(
-                    "Reported symptom-onset records"
-                )
+        elif len(monthly_df) > 1:
 
-        with col2:
+            monthly_chart = (
+                alt.Chart(monthly_df)
+                .mark_line(
+                    point=True,
+                    strokeWidth=3,
+                    color="#3998DF"
+                )
+                .encode(
+                    x=alt.X(
+                        "month:T",
+                        title="Month",
+                        axis=alt.Axis(format="%b %Y")
+                    ),
+                    y=alt.Y(
+                        "count:Q",
+                        title="Reported analyses",
+                        scale=alt.Scale(zero=True)
+                    ),
+                    tooltip=[
+                        alt.Tooltip(
+                            "month:T",
+                            title="Month",
+                            format="%B %Y"
+                        ),
+                        alt.Tooltip(
+                            "count:Q",
+                            title="Count"
+                        )
+                    ]
+                )
+                .properties(
+                    height=280,
+                    title="Monthly Symptom Onset"
+                )
+            )
+
+            st.altair_chart(
+                monthly_chart,
+                use_container_width=True
+            )
+
+        else:
 
             st.info(
-                "Only one month currently has symptom-onset data. "
-                "A trend cannot be established until more months "
-                "contain records."
+                "No valid monthly symptom-onset records are available."
             )
 
-    elif len(monthly_df) > 1:
+    else:
 
-        monthly_df["month_label"] = (
-            monthly_df["month"].dt.strftime("%b %Y")
-        )
-
-        monthly_chart = (
-            alt.Chart(monthly_df)
-            .mark_line(
-                point=True,
-                strokeWidth=3,
-                color="#3998DF"
-            )
-            .encode(
-                x=alt.X(
-                    "month_label:N",
-                    title="Month",
-                    sort=monthly_df["month_label"].tolist()
-                ),
-                y=alt.Y(
-                    "count:Q",
-                    title="Reported analyses"
-                ),
-                tooltip=[
-                    alt.Tooltip("month_label:N", title="Month"),
-                    alt.Tooltip("count:Q", title="Count")
-                ]
-            )
-            .properties(
-                height=280,
-                title="Monthly Symptom Onset"
-            )
-        )
-
-        st.altair_chart(
-            monthly_chart,
-            use_container_width=True
+        st.warning(
+            "Monthly trend data has an unexpected format."
         )
 
 else:
 
-    st.info("No monthly symptom-onset records are available.")
+    st.info(
+        "No monthly symptom-onset records are available."
+    )
 
 
 # ============================================================
@@ -965,43 +1265,52 @@ st.divider()
 
 st.subheader("🌦️ Seasonal Symptom Onset Distribution")
 
-seasonal_data = data.get(
-    "seasonal_trends",
-    []
+seasonal_data = safe_records(
+    data.get("seasonal_trends", [])
 )
 
 if seasonal_data:
 
     seasonal_df = pd.DataFrame(seasonal_data)
 
-    seasonal_df = seasonal_df.rename(
-        columns={
-            "season": "Season",
-            "count": "Reported Analyses"
-        }
-    )
+    if {"season", "count"}.issubset(seasonal_df.columns):
 
-    show_horizontal_chart(
-        seasonal_df.to_dict("records"),
-        "Season",
-        "Reported Analyses",
-        "Seasonal Distribution"
-    )
-
-    with st.expander("View seasonal data table"):
-
-        show_dataframe(
-            seasonal_df.to_dict("records")
+        seasonal_df = seasonal_df.rename(
+            columns={
+                "season": "Season",
+                "count": "Reported Analyses"
+            }
         )
 
-    st.caption(
-        "Winter: Dec–Feb | Summer: Mar–May | "
-        "Monsoon: Jun–Sep | Post-monsoon: Oct–Nov."
-    )
+        show_horizontal_chart(
+            seasonal_df.to_dict("records"),
+            "Season",
+            "Reported Analyses",
+            "Seasonal Distribution"
+        )
+
+        with st.expander("View seasonal data table"):
+
+            show_dataframe(
+                seasonal_df.to_dict("records")
+            )
+
+        st.caption(
+            "Winter: Dec–Feb | Summer: Mar–May | "
+            "Monsoon: Jun–Sep | Post-monsoon: Oct–Nov."
+        )
+
+    else:
+
+        st.warning(
+            "Seasonal trend data has an unexpected format."
+        )
 
 else:
 
-    st.info("No seasonal symptom-onset data is available.")
+    st.info(
+        "No seasonal symptom-onset data is available."
+    )
 
 
 # ============================================================
@@ -1012,48 +1321,56 @@ st.divider()
 
 st.subheader("📍 Historical Symptom Regions")
 
-region_data = data.get(
-    "region_distribution",
-    []
+region_data = safe_records(
+    data.get("region_distribution", [])
 )
 
 if region_data:
 
     region_df = pd.DataFrame(region_data)
 
-    region_df = region_df.rename(
-        columns={
-            "region": "Reported Region",
-            "count": "Number of Analyses"
-        }
-    )
+    if {"region", "count"}.issubset(region_df.columns):
 
-    chart_col, table_col = st.columns([1.4, 1])
-
-    with chart_col:
-
-        show_horizontal_chart(
-            region_df.to_dict("records"),
-            "Reported Region",
-            "Number of Analyses",
-            "Reported Historical Regions"
+        region_df = region_df.rename(
+            columns={
+                "region": "Reported Region",
+                "count": "Number of Analyses"
+            }
         )
 
-    with table_col:
+        chart_col, table_col = st.columns([1.4, 1])
 
-        show_dataframe(
-            region_df.to_dict("records")
+        with chart_col:
+
+            show_horizontal_chart(
+                region_df.to_dict("records"),
+                "Reported Region",
+                "Number of Analyses",
+                "Reported Historical Regions"
+            )
+
+        with table_col:
+
+            show_dataframe(
+                region_df.to_dict("records")
+            )
+
+        st.caption(
+            "These are historical symptom locations, "
+            "not necessarily the patient's current location."
         )
 
-    st.caption(
-        "These are historical symptom locations, "
-        "not necessarily the patient's current location."
-    )
+    else:
+
+        st.warning(
+            "Historical region data has an unexpected format."
+        )
 
 else:
 
-    st.info("No historical region records are available.")
-
+    st.info(
+        "No historical region records are available."
+    )
 
 
 # ============================================================
@@ -1064,22 +1381,21 @@ st.divider()
 
 st.subheader("🗺️ Regional Prediction Category Comparison")
 
-region_condition_data = data.get(
-    "region_condition_distribution",
-    []
+region_condition_data = safe_records(
+    data.get("region_condition_distribution", [])
 )
 
 if region_condition_data:
-
-    region_condition_df = pd.DataFrame(
-        region_condition_data
-    )
 
     required = {
         "region",
         "condition",
         "count"
     }
+
+    region_condition_df = pd.DataFrame(
+        region_condition_data
+    )
 
     if required.issubset(region_condition_df.columns):
 
@@ -1110,7 +1426,6 @@ else:
     )
 
 
-
 # ============================================================
 # SEASON VS PREDICTION CATEGORY
 # ============================================================
@@ -1119,22 +1434,21 @@ st.divider()
 
 st.subheader("🌤️ Seasonal Prediction Category Comparison")
 
-seasonal_condition_data = data.get(
-    "seasonal_condition_distribution",
-    []
+seasonal_condition_data = safe_records(
+    data.get("seasonal_condition_distribution", [])
 )
 
 if seasonal_condition_data:
-
-    seasonal_condition_df = pd.DataFrame(
-        seasonal_condition_data
-    )
 
     required = {
         "season",
         "condition",
         "count"
     }
+
+    seasonal_condition_df = pd.DataFrame(
+        seasonal_condition_data
+    )
 
     if required.issubset(seasonal_condition_df.columns):
 
@@ -1173,42 +1487,51 @@ st.divider()
 
 st.subheader("⏱️ Symptom Duration Analysis")
 
-duration_data = data.get(
-    "duration_distribution",
-    []
+duration_data = safe_records(
+    data.get("duration_distribution", [])
 )
 
 if duration_data:
 
     duration_df = pd.DataFrame(duration_data)
 
-    duration_df = duration_df.rename(
-        columns={
-            "duration": "Reported Duration",
-            "count": "Number of Analyses"
-        }
-    )
+    if {"duration", "count"}.issubset(duration_df.columns):
 
-    chart_col, table_col = st.columns([1.4, 1])
-
-    with chart_col:
-
-        show_horizontal_chart(
-            duration_df.to_dict("records"),
-            "Reported Duration",
-            "Number of Analyses",
-            "Symptom Duration Distribution"
+        duration_df = duration_df.rename(
+            columns={
+                "duration": "Reported Duration",
+                "count": "Number of Analyses"
+            }
         )
 
-    with table_col:
+        chart_col, table_col = st.columns([1.4, 1])
 
-        show_dataframe(
-            duration_df.to_dict("records")
+        with chart_col:
+
+            show_horizontal_chart(
+                duration_df.to_dict("records"),
+                "Reported Duration",
+                "Number of Analyses",
+                "Symptom Duration Distribution"
+            )
+
+        with table_col:
+
+            show_dataframe(
+                duration_df.to_dict("records")
+            )
+
+    else:
+
+        st.warning(
+            "Symptom duration data has an unexpected format."
         )
 
 else:
 
-    st.info("No symptom-duration records are available.")
+    st.info(
+        "No symptom-duration records are available."
+    )
 
 
 # ============================================================
@@ -1219,7 +1542,7 @@ st.divider()
 
 st.subheader("🌡️ Environmental Health Relationship")
 
-if data.get("weather_data_available"):
+if data.get("weather_data_available") is True:
 
     st.success(
         "Historical environmental data is available."
@@ -1233,8 +1556,11 @@ else:
     )
 
     st.write(
-        data.get(
-            "weather_message",
+        safe_text(
+            data.get(
+                "weather_message",
+                "Historical weather information is unavailable."
+            ),
             "Historical weather information is unavailable."
         )
     )
@@ -1255,42 +1581,41 @@ st.subheader("📥 Export Population Analytics")
 
 st.write(
     "Download aggregated analytics for the currently applied filters. "
-    "The export does not contain patient names or patient IDs."
+    "The export should contain aggregated results rather than "
+    "patient-identifiable information."
 )
 
 try:
 
     csv_content = download_analytics_csv(params)
 
-    if csv_content:
+    timestamp = datetime.now().strftime(
+        "%Y%m%d_%H%M"
+    )
 
-        timestamp = datetime.now().strftime(
-            "%Y%m%d_%H%M"
-        )
+    st.download_button(
+        label="📥 Download Analytics CSV",
+        data=csv_content,
+        file_name=(
+            f"skinai_population_analytics_{timestamp}.csv"
+        ),
+        mime="text/csv",
+        use_container_width=True
+    )
 
-        st.download_button(
-            label="📥 Download Analytics CSV",
-            data=csv_content,
-            file_name=(
-                f"skinai_population_analytics_{timestamp}.csv"
-            ),
-            mime="text/csv",
-            use_container_width=True
-        )
-
-        st.caption(
-            "The export uses the same filters as the dashboard."
-        )
-
-    else:
-
-        st.warning("The backend returned an empty CSV file.")
+    st.caption(
+        "The export uses the same filters as the dashboard."
+    )
 
 except requests.exceptions.RequestException as error:
 
     st.warning(
         f"CSV export is currently unavailable: {error}"
     )
+
+except ValueError as error:
+
+    st.warning(str(error))
 
 
 # ============================================================
@@ -1326,8 +1651,11 @@ with st.container(border=True):
     )
 
     st.info(
-        data.get(
-            "interpretation_note",
+        safe_text(
+            data.get(
+                "interpretation_note",
+                "These results are exploratory summaries of stored records."
+            ),
             "These results are exploratory summaries of stored records."
         )
     )
@@ -1335,7 +1663,6 @@ with st.container(border=True):
 
 # ============================================================
 # MEDICAL DISCLAIMER
-# Local theme-aware version for this page only.
 # ============================================================
 
 st.divider()
@@ -1345,8 +1672,8 @@ st.markdown(
     <div class="population-disclaimer">
         <p><strong>⚠️ Medical Disclaimer</strong></p>
         <p>
-            SkinAI is an AI-based research and decision-support
-            application. Its predictions are not a medical diagnosis
+            SkinAI is an AI-based research and educational
+            application. Its predictions are not medical diagnoses
             and should not replace evaluation by a qualified
             healthcare professional. AI-generated results should
             be reviewed by an appropriate medical professional

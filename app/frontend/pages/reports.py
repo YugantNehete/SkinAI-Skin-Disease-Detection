@@ -1,8 +1,13 @@
 
 import streamlit as st
 import requests
-from pathlib import Path
+import math
+import re
+import pandas as pd
 import sys
+
+from pathlib import Path
+
 
 # ============================================================
 # PROJECT CONFIGURATION
@@ -13,6 +18,13 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+BACKEND_URL = "http://127.0.0.1:8001"
+
+
+# ============================================================
+# IMPORTS
+# ============================================================
+
 from app.reports.report_generator import generate_medical_report
 
 from app.frontend.style import (
@@ -22,8 +34,6 @@ from app.frontend.style import (
     medical_disclaimer,
     footer
 )
-
-BACKEND_URL = "http://127.0.0.1:8001"
 
 
 # ============================================================
@@ -56,58 +66,152 @@ if "report_patient_id" not in st.session_state:
 # ============================================================
 
 def safe_confidence(value):
+    """Validate a model confidence percentage."""
+
+    if value is None or isinstance(value, bool):
+        return None
+
     try:
-        return float(value)
+        confidence = float(value)
+
+        if not math.isfinite(confidence):
+            return None
+
+        if not 0 <= confidence <= 100:
+            return None
+
+        return confidence
+
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def safe_text(value, default="N/A"):
+    """Return safe display text for missing values."""
+
+    if value is None:
+        return default
+
+    try:
+        if pd.isna(value):
+            return default
     except (TypeError, ValueError):
-        return 0.0
+        pass
+
+    try:
+        value = str(value).strip()
+    except Exception:
+        return default
+
+    return value if value else default
+
+
+def safe_record_value(record, *fields, default=None):
+    """Return the first available value from a dictionary."""
+
+    if not isinstance(record, dict):
+        return default
+
+    for field in fields:
+
+        value = record.get(field)
+
+        if value is not None:
+            return value
+
+    return default
 
 
 def get_analysis_probabilities(analysis):
     """
-    Retrieve prediction probabilities from a saved analysis.
+    Retrieve prediction scores from a saved analysis.
 
-    Prefer prediction_probabilities from the database API.
-    Fall back to all_predictions for backward compatibility.
+    Supports prediction_probabilities and all_predictions.
     """
 
     if not isinstance(analysis, dict):
         return []
 
-    probabilities = analysis.get("prediction_probabilities")
+    probabilities = analysis.get(
+        "prediction_probabilities"
+    )
 
     if not isinstance(probabilities, list) or not probabilities:
-        probabilities = analysis.get("all_predictions", [])
+
+        probabilities = analysis.get(
+            "all_predictions",
+            []
+        )
 
     if not isinstance(probabilities, list):
         return []
 
-    return probabilities
+    return [
+        item for item in probabilities
+        if isinstance(item, dict)
+    ]
+
+
+def get_probability_value(item):
+    """Read a valid prediction score."""
+
+    if not isinstance(item, dict):
+        return None
+
+    for key in ("confidence", "probability", "score"):
+
+        value = item.get(key)
+
+        if value is not None:
+
+            score = safe_confidence(value)
+
+            if score is not None:
+                return score
+
+    return None
 
 
 def resolve_project_path(path):
-    """
-    Resolve an existing image path relative to the project
-    root or use an existing absolute path.
-    """
+    """Resolve an existing project or absolute file path."""
 
     if not path:
         return None
 
     try:
-        path = Path(str(path).replace("\\", "/"))
+
+        path = Path(
+            str(path).replace("\\", "/")
+        )
 
         if not path.is_absolute():
             path = PROJECT_ROOT / path
 
-        return path.resolve() if path.is_file() else None
+        path = path.resolve()
+
+        if path.is_file():
+            return path
 
     except (OSError, ValueError, TypeError):
-        return None
+        pass
+
+    return None
 
 
 def fetch_patient_history(patient_id):
+    """Fetch patient analysis history from FastAPI."""
+
+    try:
+        patient_id = int(patient_id)
+
+        if patient_id < 1:
+            raise ValueError("Patient ID must be greater than zero.")
+
+    except (TypeError, ValueError):
+        raise ValueError("Invalid Patient ID.")
+
     response = requests.get(
-        f"{BACKEND_URL}/patients/{int(patient_id)}/history",
+        f"{BACKEND_URL}/patients/{patient_id}/history",
         timeout=30
     )
 
@@ -116,21 +220,28 @@ def fetch_patient_history(patient_id):
 
     response.raise_for_status()
 
-    data = response.json()
+    try:
+        data = response.json()
+
+    except ValueError:
+        raise ValueError(
+            "Backend returned an invalid JSON response."
+        )
 
     if not isinstance(data, dict):
-        raise ValueError("Unexpected backend response.")
+        raise ValueError(
+            "Unexpected backend response format."
+        )
 
     return data
 
 
 def find_original_image(image_path):
-    """
-    Find the original uploaded image belonging to the
-    selected analysis.
-    """
+    """Find the original uploaded image for an analysis."""
 
-    original_image = resolve_project_path(image_path)
+    original_image = resolve_project_path(
+        image_path
+    )
 
     if original_image:
         return original_image
@@ -139,6 +250,7 @@ def find_original_image(image_path):
         return None
 
     try:
+
         image_name = Path(
             str(image_path).replace("\\", "/")
         ).name
@@ -160,31 +272,61 @@ def find_original_image(image_path):
     return None
 
 
-def find_heatmap(heatmap_path, image_path):
+def find_heatmap(analysis):
     """
-    Find the Grad-CAM heatmap belonging to the selected
-    analysis. Never use a heatmap from another analysis.
+    Find the Grad-CAM heatmap for the selected analysis.
+
+    First checks stored heatmap paths.
+    Then checks the existing data/xai filename convention.
     """
 
-    final_heatmap = resolve_project_path(heatmap_path)
+    if not isinstance(analysis, dict):
+        return None
+
+    heatmap_path = safe_record_value(
+        analysis,
+        "heatmap_path",
+        "gradcam_path",
+        "xai_path",
+        "explanation_image_path"
+    )
+
+    final_heatmap = resolve_project_path(
+        heatmap_path
+    )
 
     if final_heatmap:
         return final_heatmap
+
+    image_path = safe_record_value(
+        analysis,
+        "image_path",
+        "original_image_path"
+    )
 
     if not image_path:
         return None
 
     try:
+
         image_name = Path(
             str(image_path).replace("\\", "/")
         ).stem
 
+        xai_directory = (
+            PROJECT_ROOT
+            / "data"
+            / "xai"
+        )
+
         possible_paths = [
-            PROJECT_ROOT / "data" / "xai" / f"{image_name}_heatmap.jpg",
-            PROJECT_ROOT / "data" / "xai" / f"{image_name}_heatmap.png"
+            xai_directory / f"{image_name}_heatmap.jpg",
+            xai_directory / f"{image_name}_heatmap.jpeg",
+            xai_directory / f"{image_name}_heatmap.png"
         ]
 
         for possible_path in possible_paths:
+
             if possible_path.is_file():
                 return possible_path.resolve()
 
@@ -192,6 +334,51 @@ def find_heatmap(heatmap_path, image_path):
         pass
 
     return None
+
+
+def get_analysis_label(item, index):
+    """Create a readable analysis selection label."""
+
+    analysis_id = safe_text(
+        safe_record_value(
+            item,
+            "analysis_id",
+            "id"
+        ),
+        str(index + 1)
+    )
+
+    prediction = safe_text(
+        safe_record_value(
+            item,
+            "predicted_disease",
+            "prediction",
+            "disease"
+        ),
+        "Unknown"
+    )
+
+    created_at = safe_text(
+        item.get("created_at"),
+        "Date unavailable"
+    )
+
+    return (
+        f"Analysis #{analysis_id} | "
+        f"{prediction} | {created_at}"
+    )
+
+
+def safe_filename_part(value):
+    """Remove unsafe characters from a filename component."""
+
+    value = safe_text(value, "Unknown")
+
+    return re.sub(
+        r"[^A-Za-z0-9_-]",
+        "_",
+        value
+    )[:80]
 
 
 # ============================================================
@@ -206,18 +393,29 @@ page_header(
 
 
 # ============================================================
-# LOAD PATIENT HISTORY
+# 1. LOAD PATIENT HISTORY
 # ============================================================
 
 st.markdown("### 1. Select Patient")
 
-last_patient_id = st.session_state.get("last_patient_id")
-
-default_patient_id = (
-    int(last_patient_id)
-    if last_patient_id
-    else 10
+last_patient_id = st.session_state.get(
+    "last_patient_id"
 )
+
+try:
+
+    default_patient_id = (
+        int(last_patient_id)
+        if last_patient_id is not None
+        else 10
+    )
+
+    if default_patient_id < 1:
+        default_patient_id = 10
+
+except (ValueError, TypeError):
+    default_patient_id = 10
+
 
 with st.form("report_patient_form"):
 
@@ -237,24 +435,56 @@ with st.form("report_patient_form"):
 
 if load_button:
 
+    st.session_state.report_history = None
+    st.session_state.report_patient_id = None
+
     try:
+
         with st.spinner("Loading patient records..."):
 
-            data = fetch_patient_history(patient_id)
+            data = fetch_patient_history(
+                patient_id
+            )
 
         if data is None:
 
-            st.session_state.report_history = None
-            st.session_state.report_patient_id = None
-
-            st.error("Patient not found.")
+            st.error(
+                "Patient not found. Please check the Patient ID."
+            )
 
         else:
 
-            st.session_state.report_history = data
-            st.session_state.report_patient_id = int(patient_id)
+            history = data.get("history", [])
 
-            st.success("Patient records loaded successfully.")
+            if not isinstance(history, list):
+                raise ValueError(
+                    "Patient history has an invalid format."
+                )
+
+            data["history"] = [
+                item for item in history
+                if isinstance(item, dict)
+            ]
+
+            st.session_state.report_history = data
+
+            st.session_state.report_patient_id = int(
+                patient_id
+            )
+
+            st.session_state.last_patient_id = int(
+                patient_id
+            )
+
+            # Reset selection when changing patients.
+            st.session_state.pop(
+                "report_analysis_selection",
+                None
+            )
+
+            st.success(
+                "Patient records loaded successfully."
+            )
 
     except requests.exceptions.ConnectionError:
 
@@ -264,33 +494,55 @@ if load_button:
 
     except requests.exceptions.Timeout:
 
-        st.error("Backend request timed out.")
+        st.error(
+            "Backend request timed out. Please try again."
+        )
 
     except requests.exceptions.RequestException as error:
 
-        st.error(f"Backend error: {error}")
+        st.error(
+            f"Backend error: {error}"
+        )
 
     except (ValueError, TypeError) as error:
 
-        st.error(f"Invalid response: {error}")
+        st.error(
+            f"Invalid response: {error}"
+        )
+
+    except Exception as error:
+
+        st.error(
+            f"Unexpected error: {error}"
+        )
 
 
 # ============================================================
-# GET AVAILABLE ANALYSES
+# 2. GET AVAILABLE ANALYSES
 # ============================================================
 
 history_data = st.session_state.report_history
 
-last_analysis = st.session_state.get("last_analysis")
+last_analysis = st.session_state.get(
+    "last_analysis"
+)
 
 active_patient_id = st.session_state.report_patient_id
 
-if history_data:
+if isinstance(history_data, dict):
 
-    history = history_data.get("history", [])
+    history = history_data.get(
+        "history",
+        []
+    )
 
     if not isinstance(history, list):
         history = []
+
+    history = [
+        item for item in history
+        if isinstance(item, dict)
+    ]
 
 else:
 
@@ -298,7 +550,7 @@ else:
 
 
 # ============================================================
-# ANALYSIS SELECTION
+# 3. ANALYSIS SELECTION
 # ============================================================
 
 selected_analysis = None
@@ -306,59 +558,78 @@ selected_analysis = None
 if history:
 
     st.divider()
+
     st.markdown("### 2. Select Analysis")
 
     analysis_options = {}
 
     for index, item in enumerate(history):
 
-        analysis_id_option = item.get("analysis_id", index)
-
-        prediction_label = item.get(
-            "predicted_disease",
-            "Unknown"
+        label = get_analysis_label(
+            item,
+            index
         )
 
-        date_label = item.get(
-            "created_at",
-            "Date unavailable"
-        )
-
-        label = (
-            f"Analysis #{analysis_id_option} | "
-            f"{prediction_label} | {date_label}"
-        )
+        if label in analysis_options:
+            label = f"{label} | Record {index + 1}"
 
         analysis_options[label] = item
 
-    labels = list(analysis_options.keys())
+    labels = list(
+        analysis_options.keys()
+    )
 
     default_index = 0
 
-    if last_analysis and active_patient_id == last_patient_id:
+    # Select the current session analysis only if it
+    # belongs to the loaded patient.
+    if (
+        isinstance(last_analysis, dict)
+        and active_patient_id is not None
+        and last_patient_id is not None
+        and str(active_patient_id) == str(last_patient_id)
+    ):
 
-        current_id = last_analysis.get("analysis_id")
+        current_id = safe_record_value(
+            last_analysis,
+            "analysis_id",
+            "id"
+        )
 
-        for index, label in enumerate(labels):
+        if current_id is not None:
 
-            if str(
-                analysis_options[label].get("analysis_id")
-            ) == str(current_id):
+            for index, label in enumerate(labels):
 
-                default_index = index
-                break
+                saved_id = safe_record_value(
+                    analysis_options[label],
+                    "analysis_id",
+                    "id"
+                )
+
+                if (
+                    saved_id is not None
+                    and str(saved_id) == str(current_id)
+                ):
+
+                    default_index = index
+                    break
 
     selected_label = st.selectbox(
         "Choose an analysis for the PDF report",
         labels,
-        index=default_index
+        index=default_index,
+        key=f"report_analysis_selection_{active_patient_id}"
     )
 
-    selected_analysis = analysis_options[selected_label]
+    selected_analysis = analysis_options[
+        selected_label
+    ]
 
-elif active_patient_id:
+elif active_patient_id is not None:
 
-    st.info("No analysis records are available for this patient.")
+    st.info(
+        "No analysis records are available for this patient."
+    )
 
 else:
 
@@ -369,26 +640,58 @@ else:
 
 
 # ============================================================
-# PATIENT AND ANALYSIS INFORMATION
+# 4. PATIENT AND ANALYSIS INFORMATION
 # ============================================================
 
-if selected_analysis:
+if selected_analysis and isinstance(history_data, dict):
 
     st.divider()
+
     st.markdown("### 3. Report Information")
 
-    patient_name = selected_analysis.get(
-        "patient_name",
-        history_data.get("patient_name", "N/A")
+    # --------------------------------------------------------
+    # PATIENT INFORMATION
+    # --------------------------------------------------------
+
+    patient_name = safe_text(
+        safe_record_value(
+            selected_analysis,
+            "patient_name",
+            default=history_data.get("patient_name")
+        )
     )
 
-    patient_age = selected_analysis.get("age", "N/A")
-    patient_gender = selected_analysis.get("gender", "N/A")
+    patient_age = safe_text(
+        safe_record_value(
+            selected_analysis,
+            "age",
+            default=history_data.get("age")
+        )
+    )
 
-    analysis_id = selected_analysis.get("analysis_id", "N/A")
+    patient_gender = safe_text(
+        safe_record_value(
+            selected_analysis,
+            "gender",
+            default=history_data.get("gender")
+        )
+    )
 
-    prediction = selected_analysis.get(
-        "predicted_disease",
+    analysis_id = safe_text(
+        safe_record_value(
+            selected_analysis,
+            "analysis_id",
+            "id"
+        )
+    )
+
+    prediction = safe_text(
+        safe_record_value(
+            selected_analysis,
+            "predicted_disease",
+            "prediction",
+            "disease"
+        ),
         "Unknown"
     )
 
@@ -396,14 +699,12 @@ if selected_analysis:
         selected_analysis.get("confidence")
     )
 
-    model_version = selected_analysis.get(
-        "model_version",
-        "N/A"
+    model_version = safe_text(
+        selected_analysis.get("model_version")
     )
 
-    created_at = selected_analysis.get(
-        "created_at",
-        "N/A"
+    created_at = safe_text(
+        selected_analysis.get("created_at")
     )
 
     # --------------------------------------------------------
@@ -411,25 +712,45 @@ if selected_analysis:
     # --------------------------------------------------------
 
     current_analysis_matches = (
-        last_analysis is not None
-        and str(last_analysis.get("analysis_id")) == str(analysis_id)
+        isinstance(last_analysis, dict)
+        and active_patient_id is not None
+        and last_patient_id is not None
         and str(active_patient_id) == str(last_patient_id)
+        and safe_record_value(
+            last_analysis,
+            "analysis_id",
+            "id"
+        ) is not None
+        and safe_record_value(
+            selected_analysis,
+            "analysis_id",
+            "id"
+        ) is not None
+        and str(
+            safe_record_value(
+                last_analysis,
+                "analysis_id",
+                "id"
+            )
+        ) == str(
+            safe_record_value(
+                selected_analysis,
+                "analysis_id",
+                "id"
+            )
+        )
     )
 
-    # Always begin with the selected database record.
-    # This prevents scores from another analysis being used.
+    # --------------------------------------------------------
+    # PREDICTION SCORES
+    # --------------------------------------------------------
+
     all_predictions = get_analysis_probabilities(
         selected_analysis
     )
 
-    heatmap_path = selected_analysis.get("heatmap_path")
-
-    session_image_path = None
-
     if current_analysis_matches:
 
-        # Use session probabilities only when database
-        # probabilities are not available.
         session_predictions = get_analysis_probabilities(
             last_analysis
         )
@@ -437,125 +758,206 @@ if selected_analysis:
         if not all_predictions and session_predictions:
             all_predictions = session_predictions
 
-        heatmap_path = (
-            last_analysis.get("heatmap_path")
-            or heatmap_path
+        session_confidence = safe_confidence(
+            last_analysis.get("confidence")
         )
 
-        session_image_path = (
-            last_analysis.get("image_path")
-            or last_analysis.get("original_image_path")
-        )
+        if session_confidence is not None:
+            confidence = session_confidence
 
-        if not prediction or prediction == "Unknown":
-            prediction = last_analysis.get(
-                "prediction",
+        if prediction == "Unknown":
+
+            prediction = safe_text(
+                safe_record_value(
+                    last_analysis,
+                    "prediction",
+                    "predicted_disease"
+                ),
                 prediction
             )
 
-        confidence = safe_confidence(
-            last_analysis.get("confidence", confidence)
+    # --------------------------------------------------------
+    # IMAGE PATHS
+    # --------------------------------------------------------
+
+    image_path = safe_record_value(
+        selected_analysis,
+        "image_path",
+        "original_image_path"
+    )
+
+    if not image_path and current_analysis_matches:
+
+        image_path = safe_record_value(
+            last_analysis,
+            "original_image_path",
+            "image_path"
         )
 
-    # Final validation
-    if not isinstance(all_predictions, list):
-        all_predictions = []
-
-    # --------------------------------------------------------
-    # FIND ORIGINAL IMAGE
-    # --------------------------------------------------------
-
-    saved_image_path = selected_analysis.get("image_path")
-
     final_original_image = find_original_image(
-        saved_image_path or session_image_path
+        image_path
     )
-
-    # --------------------------------------------------------
-    # FIND GRAD-CAM HEATMAP
-    # --------------------------------------------------------
 
     final_heatmap = find_heatmap(
-        heatmap_path,
-        saved_image_path or session_image_path
+        selected_analysis
     )
 
-    # --------------------------------------------------------
-    # PATIENT INFORMATION
-    # --------------------------------------------------------
+    # If the database record has no heatmap path, use
+    # the current session only for the matching analysis.
+    if not final_heatmap and current_analysis_matches:
+
+        final_heatmap = resolve_project_path(
+            safe_record_value(
+                last_analysis,
+                "heatmap_path",
+                "gradcam_path",
+                "xai_path"
+            )
+        )
+
+    # ========================================================
+    # 5. PATIENT DETAILS
+    # ========================================================
 
     st.markdown("#### 👤 Patient Information")
 
     p1, p2, p3 = st.columns(3)
 
-    p1.metric("Patient ID", active_patient_id)
-    p2.metric("Patient Name", patient_name)
-    p3.metric("Age", patient_age)
+    p1.metric(
+        "Patient ID",
+        active_patient_id
+    )
 
-    st.write("**Gender:**", patient_gender)
+    p2.metric(
+        "Patient Name",
+        patient_name
+    )
 
-    # --------------------------------------------------------
-    # ANALYSIS INFORMATION
-    # --------------------------------------------------------
+    p3.metric(
+        "Age",
+        patient_age
+    )
+
+    st.write(
+        "**Gender:**",
+        patient_gender
+    )
+
+    # ========================================================
+    # 6. ANALYSIS DETAILS
+    # ========================================================
 
     st.markdown("#### 🔬 AI Analysis Information")
 
     a1, a2, a3, a4 = st.columns(4)
 
-    a1.metric("Analysis ID", analysis_id)
-    a2.metric("Prediction", prediction)
-    a3.metric("Confidence", f"{confidence:.2f}%")
-    a4.metric("Model", model_version)
+    a1.metric(
+        "Analysis ID",
+        analysis_id
+    )
 
-    st.write("**Analysis Date:**", created_at)
+    a2.metric(
+        "Prediction",
+        prediction
+    )
 
-    # --------------------------------------------------------
-    # PREDICTION PROBABILITY PREVIEW
-    # --------------------------------------------------------
+    a3.metric(
+        "Model Confidence",
+        (
+            f"{confidence:.2f}%"
+            if confidence is not None
+            else "N/A"
+        )
+    )
 
-    st.markdown("#### 📊 Prediction Probabilities")
+    a4.metric(
+        "Model",
+        model_version
+    )
 
-    if all_predictions:
+    st.write(
+        "**Analysis Date:**",
+        created_at
+    )
 
-        st.success(
-            f"{len(all_predictions)} prediction scores loaded "
-            "for this analysis."
+    # ========================================================
+    # 7. PREDICTION SCORE PREVIEW
+    # ========================================================
+
+    st.markdown("#### 📊 Prediction Score Breakdown")
+
+    valid_predictions = []
+
+    for item in all_predictions:
+
+        class_name = safe_text(
+            safe_record_value(
+                item,
+                "class",
+                "class_name",
+                "disease",
+                "prediction",
+                "label"
+            ),
+            "Unknown"
         )
 
-        for item in all_predictions:
+        score = get_probability_value(
+            item
+        )
 
-            if not isinstance(item, dict):
-                continue
+        if score is None:
+            continue
 
-            class_name = item.get("class", "Unknown")
+        valid_predictions.append(
+            {
+                "class": class_name,
+                "confidence": score
+            }
+        )
 
-            score = safe_confidence(
-                item.get("confidence", 0)
-            )
+    valid_predictions.sort(
+        key=lambda item: item["confidence"],
+        reverse=True
+    )
+
+    if valid_predictions:
+
+        for item in valid_predictions:
+
+            score = item["confidence"]
 
             st.write(
-                f"**{class_name}:** {score:.4f}%"
+                f"**{item['class']}:** {score:.4f}%"
             )
 
             st.progress(
-                max(0.0, min(1.0, score / 100.0))
+                max(
+                    0.0,
+                    min(1.0, score / 100.0)
+                )
             )
 
     else:
 
         st.info(
-            "Prediction probabilities are unavailable for "
-            "this older analysis. New analyses will save "
-            "all eight class probabilities."
+            "Prediction scores are unavailable for this analysis."
         )
 
-    # --------------------------------------------------------
-    # IMAGE AVAILABILITY
-    # --------------------------------------------------------
+    st.caption(
+        "These are model output scores, not confirmed disease probabilities."
+    )
+
+    # ========================================================
+    # 8. IMAGE AVAILABILITY
+    # ========================================================
 
     st.markdown("#### 🖼️ Analysis Images")
 
-    image_col1, image_col2 = st.columns(2)
+    image_col1, image_col2 = st.columns(
+        2,
+        gap="large"
+    )
 
     with image_col1:
 
@@ -563,16 +965,15 @@ if selected_analysis:
 
         if final_original_image:
 
-            st.success("Original image found.")
-
             st.image(
                 str(final_original_image),
+                caption="Original Analyzed Skin Image",
                 use_container_width=True
             )
 
         else:
 
-            st.warning(
+            st.info(
                 "Original image could not be located for this analysis."
             )
 
@@ -582,10 +983,9 @@ if selected_analysis:
 
         if final_heatmap:
 
-            st.success("Grad-CAM heatmap found.")
-
             st.image(
                 str(final_heatmap),
+                caption="Grad-CAM Heatmap",
                 use_container_width=True
             )
 
@@ -595,41 +995,50 @@ if selected_analysis:
                 "No saved Grad-CAM heatmap was found for this analysis."
             )
 
-    # --------------------------------------------------------
-    # REPORT PREVIEW
-    # --------------------------------------------------------
+    # ========================================================
+    # 9. REPORT PREVIEW
+    # ========================================================
 
     st.divider()
+
     st.markdown("### 4. PDF Report Preview")
 
-    st.write("Your SkinAI medical report will include:")
+    st.write(
+        "Your SkinAI educational report will include:"
+    )
 
     preview_sections = [
         "Patient details",
         "Analysis ID and analysis date",
         "Predicted skin condition",
-        "AI confidence score",
+        "AI model confidence score, when available",
         "Model version",
-        "Prediction probabilities, when available",
+        "Prediction score breakdown, when available"
     ]
 
     if final_original_image:
-        preview_sections.append("Original uploaded skin image")
+        preview_sections.append(
+            "Original uploaded skin image"
+        )
 
     if final_heatmap:
-        preview_sections.append("Grad-CAM explainability heatmap")
+        preview_sections.append(
+            "Grad-CAM explainability heatmap"
+        )
 
     preview_sections.extend([
         "Medical recommendations and condition-specific guidance",
         "Treatment and prevention information",
         "Educational medicine guidance (not a prescription)",
-        "Verified medical reference links",
-        "Clinical review information",
-        "Medical disclaimer",
+        "Medical reference information, when available",
+        "Medical disclaimer"
     ])
 
     for section in preview_sections:
-        st.write(f"✓ {section}")
+
+        st.write(
+            f"✓ {section}"
+        )
 
     st.caption(
         "Medical recommendations are educational guidance based "
@@ -637,22 +1046,19 @@ if selected_analysis:
         "diagnoses, and medicine information is not a prescription."
     )
 
-    st.caption(
-        "The original image and heatmap are selected using "
-        "the stored image path for the selected analysis."
-    )
-
-    # --------------------------------------------------------
-    # GENERATE PDF
-    # --------------------------------------------------------
+    # ========================================================
+    # 10. GENERATE PDF
+    # ========================================================
 
     st.divider()
+
     st.markdown("### 5. Generate Medical Report")
 
     if st.button(
         "📄 Generate Medical Report",
         type="primary",
-        use_container_width=True
+        use_container_width=True,
+        key="generate_medical_report_button"
     ):
 
         try:
@@ -668,9 +1074,17 @@ if selected_analysis:
                 exist_ok=True
             )
 
+            safe_patient_id = safe_filename_part(
+                active_patient_id
+            )
+
+            safe_analysis_id = safe_filename_part(
+                analysis_id
+            )
+
             report_filename = (
-                f"SkinAI_Report_Patient_{active_patient_id}_"
-                f"Analysis_{analysis_id}.pdf"
+                f"SkinAI_Report_Patient_{safe_patient_id}_"
+                f"Analysis_{safe_analysis_id}.pdf"
             )
 
             report_path = (
@@ -678,7 +1092,9 @@ if selected_analysis:
                 / report_filename
             )
 
-            with st.spinner("Generating PDF report..."):
+            with st.spinner(
+                "Generating PDF report..."
+            ):
 
                 generated_path = generate_medical_report(
                     output_path=report_path,
@@ -687,7 +1103,11 @@ if selected_analysis:
                     patient_age=patient_age,
                     patient_gender=patient_gender,
                     prediction=prediction,
+
+                    # Keep missing confidence as None.
+                    # Do not incorrectly convert it to 0.0.
                     confidence=confidence,
+
                     all_predictions=all_predictions,
                     heatmap_path=final_heatmap,
                     original_image_path=final_original_image,
@@ -696,7 +1116,20 @@ if selected_analysis:
                     analysis_date=created_at
                 )
 
-            generated_file = Path(generated_path)
+            if generated_path is None:
+                generated_path = report_path
+
+            generated_file = Path(
+                generated_path
+            )
+
+            if not generated_file.is_absolute():
+
+                generated_file = (
+                    PROJECT_ROOT / generated_file
+                )
+
+            generated_file = generated_file.resolve()
 
             if not generated_file.is_file():
 
@@ -705,27 +1138,55 @@ if selected_analysis:
                     "the expected PDF file."
                 )
 
-            else:
+            elif generated_file.stat().st_size == 0:
 
-                st.success(
-                    "Medical report generated successfully!"
+                st.error(
+                    "The generated PDF file is empty. "
+                    "Please check the report generator."
                 )
 
-                with open(generated_file, "rb") as pdf_file:
+            else:
+
+                with open(
+                    generated_file,
+                    "rb"
+                ) as pdf_file:
 
                     pdf_bytes = pdf_file.read()
 
-                st.download_button(
-                    label="⬇️ Download PDF Report",
-                    data=pdf_bytes,
-                    file_name=generated_file.name,
-                    mime="application/pdf",
-                    use_container_width=True
-                )
+                if not pdf_bytes.startswith(b"%PDF-"):
 
-                st.caption(
-                    f"Saved location: {generated_file}"
-                )
+                    st.error(
+                        "The generated file does not appear "
+                        "to be a valid PDF document."
+                    )
+
+                else:
+
+                    st.success(
+                        "Medical report generated successfully!"
+                    )
+
+                    st.download_button(
+                        label="⬇️ Download PDF Report",
+                        data=pdf_bytes,
+                        file_name=generated_file.name,
+                        mime="application/pdf",
+                        use_container_width=True,
+                        key="download_medical_report_button"
+                    )
+
+                    st.caption(
+                        f"Saved location: {generated_file}"
+                    )
+
+        except PermissionError:
+
+            st.error(
+                "Permission denied while saving the PDF. "
+                "Close the report if it is open in another program "
+                "and try again."
+            )
 
         except Exception as error:
 
@@ -739,6 +1200,7 @@ if selected_analysis:
 # ============================================================
 
 st.divider()
+
 medical_disclaimer()
 
 

@@ -5,11 +5,12 @@ import numpy as np
 import sys
 import uuid
 import re
+import math
 
 from PIL import Image
 from io import BytesIO
 from pathlib import Path
-from datetime import date
+from datetime import date, datetime, timezone
 
 
 # ============================================================
@@ -68,17 +69,50 @@ ORIGINAL_IMAGE_DIR = (
 # WEATHER API CONFIGURATION
 # ============================================================
 
-GEOCODING_URL = (
-    "https://geocoding-api.open-meteo.com/v1/search"
-)
+GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
+WEATHER_URL = "https://api.open-meteo.com/v1/forecast"
+AIR_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
 
-WEATHER_URL = (
-    "https://api.open-meteo.com/v1/forecast"
-)
 
-AIR_URL = (
-    "https://air-quality-api.open-meteo.com/v1/air-quality"
-)
+# ============================================================
+# SAFE HELPERS
+# ============================================================
+
+def safe_float(value):
+
+    if value is None or isinstance(value, bool):
+        return None
+
+    try:
+        number = float(value)
+
+        if not math.isfinite(number):
+            return None
+
+        return number
+
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def safe_text(value, fallback="Not available"):
+
+    if value is None:
+        return fallback
+
+    text = str(value).strip()
+
+    return text if text else fallback
+
+
+def safe_response_json(response):
+
+    try:
+        data = response.json()
+        return data if isinstance(data, dict) else {}
+
+    except (ValueError, TypeError):
+        return {}
 
 
 # ============================================================
@@ -86,14 +120,12 @@ AIR_URL = (
 # ============================================================
 
 try:
-
     from app.chatbot.chatbot import get_medical_information
 
     MEDICAL_MODULE_AVAILABLE = True
     MEDICAL_IMPORT_ERROR = None
 
 except Exception as error:
-
     MEDICAL_MODULE_AVAILABLE = False
     MEDICAL_IMPORT_ERROR = str(error)
 
@@ -101,29 +133,23 @@ except Exception as error:
 def display_medical_information(prediction):
 
     st.markdown("---")
-    st.markdown("### 8. Medical Information & Recommendations")
+    st.markdown("### 11. Medical Information & Recommendations")
 
     if not MEDICAL_MODULE_AVAILABLE:
-
-        st.error(
-            "Medical information module could not be loaded."
-        )
-
-        st.caption(
-            f"Import error: {MEDICAL_IMPORT_ERROR}"
-        )
-
+        st.error("Medical information module could not be loaded.")
+        st.caption(f"Import error: {MEDICAL_IMPORT_ERROR}")
         return
 
     try:
+        information = get_medical_information(str(prediction))
 
-        information = get_medical_information(
-            str(prediction)
-        )
+        if not isinstance(information, dict):
+            st.warning("Medical information is currently unavailable.")
+            return
 
         st.info(
-            "The following information is educational and based "
-            "on the AI-predicted category. It is not a confirmed diagnosis."
+            "The following information is educational and based on "
+            "the AI-predicted category. It is not a confirmed diagnosis."
         )
 
         st.markdown(f"### 🩺 {prediction}")
@@ -136,36 +162,29 @@ def display_medical_information(prediction):
         ]
 
         for heading, key in sections:
-
             with st.container(border=True):
-
                 st.markdown(f"#### {heading}")
-
                 st.write(
-                    information.get(
-                        key,
+                    safe_text(
+                        information.get(key),
                         "Information is not available."
                     )
                 )
 
         with st.container(border=True):
-
             st.markdown("#### ⚠️ Warning Signs")
-
             st.warning(
-                information.get(
-                    "warning",
+                safe_text(
+                    information.get("warning"),
                     "Consult a qualified healthcare professional."
                 )
             )
 
         with st.container(border=True):
-
             st.markdown("#### 👨‍⚕️ Medical Recommendations")
-
             st.write(
-                information.get(
-                    "doctor",
+                safe_text(
+                    information.get("doctor"),
                     "Consult a qualified healthcare professional."
                 )
             )
@@ -174,16 +193,14 @@ def display_medical_information(prediction):
             """
             **Important:** Do not start medication, remove a lesion,
             or delay medical care based only on an AI prediction.
+
             A qualified dermatologist should evaluate suspicious,
             changing, bleeding, painful, or non-healing lesions.
             """
         )
 
     except Exception as error:
-
-        st.error(
-            f"Unable to display medical information: {error}"
-        )
+        st.error(f"Unable to display medical information: {error}")
 
 
 # ============================================================
@@ -244,7 +261,6 @@ def get_live_weather(latitude, longitude):
     )
 
     response.raise_for_status()
-
     return response.json()
 
 
@@ -267,7 +283,6 @@ def get_live_air_quality(latitude, longitude):
     )
 
     response.raise_for_status()
-
     return response.json()
 
 
@@ -278,47 +293,60 @@ def get_live_air_quality(latitude, longitude):
 def get_weather_description(code):
 
     descriptions = {
-
         0: "Clear sky",
         1: "Mainly clear",
         2: "Partly cloudy",
         3: "Overcast",
-
         45: "Fog",
         48: "Depositing rime fog",
-
         51: "Light drizzle",
         53: "Moderate drizzle",
         55: "Dense drizzle",
-
         61: "Slight rain",
         63: "Moderate rain",
         65: "Heavy rain",
-
         71: "Slight snowfall",
         73: "Moderate snowfall",
         75: "Heavy snowfall",
-
         80: "Rain showers",
         81: "Moderate rain showers",
         82: "Violent rain showers",
-
         95: "Thunderstorm",
         96: "Thunderstorm with hail",
         99: "Severe thunderstorm with hail"
-
     }
 
     try:
-
         return descriptions.get(
             int(code),
             "Weather information unavailable"
         )
 
     except (TypeError, ValueError):
-
         return "Weather information unavailable"
+
+
+# ============================================================
+# TIMEZONE-SAFE DATETIME CONVERSION
+# ============================================================
+
+def parse_datetime(value):
+
+    if not value:
+        return None
+
+    try:
+        parsed = datetime.fromisoformat(
+            str(value).replace("Z", "+00:00")
+        )
+
+        if parsed.tzinfo is None:
+            return parsed.replace(tzinfo=timezone.utc)
+
+        return parsed.astimezone(timezone.utc)
+
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 # ============================================================
@@ -331,60 +359,48 @@ def get_nearest_air_quality_value(
     weather_time
 ):
 
-    from datetime import datetime
+    if not isinstance(air_data, dict):
+        return None
 
     hourly = air_data.get("hourly", {})
+
+    if not isinstance(hourly, dict):
+        return None
 
     times = hourly.get("time", [])
     values = hourly.get(key, [])
 
-    if not times or not values:
+    if not isinstance(times, list) or not isinstance(values, list):
         return None
 
-    try:
-
-        target = datetime.fromisoformat(
-            str(weather_time)
-        )
-
-        valid_values = []
-
-        for time_value, value in zip(times, values):
-
-            if value is None:
-                continue
-
-            try:
-
-                reading_time = datetime.fromisoformat(
-                    str(time_value)
-                )
-
-                difference = abs(
-                    (reading_time - target).total_seconds()
-                )
-
-                valid_values.append(
-                    (difference, float(value))
-                )
-
-            except (TypeError, ValueError):
-
-                continue
-
-        if not valid_values:
-            return None
-
-        nearest = min(
-            valid_values,
-            key=lambda item: item[0]
-        )
-
-        return nearest[1]
-
-    except Exception:
-
+    if not times or not values or not weather_time:
         return None
+
+    target = parse_datetime(weather_time)
+
+    if target is None:
+        return None
+
+    valid_values = []
+
+    for time_value, value in zip(times, values):
+
+        numeric_value = safe_float(value)
+        reading_time = parse_datetime(time_value)
+
+        if numeric_value is None or reading_time is None:
+            continue
+
+        difference = abs(
+            (reading_time - target).total_seconds()
+        )
+
+        valid_values.append((difference, numeric_value))
+
+    if not valid_values:
+        return None
+
+    return min(valid_values, key=lambda item: item[0])[1]
 
 
 # ============================================================
@@ -393,43 +409,36 @@ def get_nearest_air_quality_value(
 
 def get_aqi_description(aqi):
 
-    if aqi is None:
+    aqi = safe_float(aqi)
 
+    if aqi is None:
         return (
             "Unavailable",
             "Air quality information is unavailable."
         )
 
     if aqi <= 50:
+        return "Good", "Air quality is generally satisfactory."
 
-        return (
-            "Good",
-            "Air quality is generally satisfactory."
-        )
-
-    elif aqi <= 100:
-
+    if aqi <= 100:
         return (
             "Moderate",
             "Sensitive individuals may experience some effects."
         )
 
-    elif aqi <= 150:
-
+    if aqi <= 150:
         return (
             "Unhealthy for sensitive groups",
             "Sensitive individuals should reduce prolonged outdoor exposure."
         )
 
-    elif aqi <= 200:
-
+    if aqi <= 200:
         return (
             "Unhealthy",
             "Consider reducing prolonged outdoor exposure."
         )
 
-    elif aqi <= 300:
-
+    if aqi <= 300:
         return (
             "Very unhealthy",
             "Avoid prolonged outdoor exposure where possible."
@@ -453,26 +462,29 @@ def generate_environmental_recommendations(
     pm25
 ):
 
+    temperature = safe_float(temperature)
+    humidity = safe_float(humidity)
+    uv_index = safe_float(uv_index)
+    aqi = safe_float(aqi)
+    pm25 = safe_float(pm25)
+
     recommendations = []
 
     if uv_index is not None:
 
         if uv_index >= 8:
-
             recommendations.append(
                 "Very high UV exposure: use broad-spectrum SPF 30+ "
                 "sunscreen, protective clothing and shade."
             )
 
         elif uv_index >= 6:
-
             recommendations.append(
                 "High UV exposure: apply broad-spectrum SPF 30+ "
                 "sunscreen and limit direct midday sunlight."
             )
 
         elif uv_index >= 3:
-
             recommendations.append(
                 "Moderate UV exposure: consider sunscreen and "
                 "sun protection when outdoors."
@@ -481,14 +493,12 @@ def generate_environmental_recommendations(
     if humidity is not None:
 
         if humidity < 35:
-
             recommendations.append(
                 "Low humidity: use a gentle moisturizer to help "
                 "reduce skin dryness."
             )
 
         elif humidity > 75:
-
             recommendations.append(
                 "High humidity: cleanse gently after sweating and "
                 "avoid heavy products if they irritate your skin."
@@ -497,35 +507,30 @@ def generate_environmental_recommendations(
     if temperature is not None:
 
         if temperature >= 35:
-
             recommendations.append(
                 "High temperature: stay hydrated, avoid excessive "
                 "heat exposure and cleanse gently after sweating."
             )
 
         elif temperature <= 10:
-
             recommendations.append(
                 "Cold conditions: use moisturizer and avoid "
                 "excessively hot showers."
             )
 
     if aqi is not None and aqi > 100:
-
         recommendations.append(
             "Elevated air pollution: reduce prolonged outdoor "
             "exposure if possible and cleanse gently after returning."
         )
 
     if pm25 is not None and pm25 > 35:
-
         recommendations.append(
             "Elevated PM2.5: consider limiting outdoor exposure "
             "during periods of poor air quality."
         )
 
     if not recommendations:
-
         recommendations.append(
             "No major environmental warning was identified from "
             "the available readings. Continue your regular skin-care routine."
@@ -541,10 +546,7 @@ def generate_environmental_recommendations(
 def display_environmental_analysis(city):
 
     st.markdown("---")
-
-    st.markdown(
-        "### 9. Environmental Skin Health Analysis"
-    )
+    st.markdown("### 12. Environmental Skin Health Analysis")
 
     st.info(
         "SkinAI uses current environmental readings to provide "
@@ -561,109 +563,93 @@ def display_environmental_analysis(city):
             location = get_weather_location(city)
 
             if not location:
-
                 st.warning(
                     f"Could not find the city '{city}'. "
                     "Check the spelling or try another city."
                 )
-
                 return
 
-            latitude = location["latitude"]
-            longitude = location["longitude"]
+            latitude = safe_float(location.get("latitude"))
+            longitude = safe_float(location.get("longitude"))
 
-            weather_data = get_live_weather(
-                latitude,
-                longitude
-            )
+            if latitude is None or longitude is None:
+                st.warning(
+                    "The location service did not return valid coordinates."
+                )
+                return
+
+            weather_data = get_live_weather(latitude, longitude)
+
+        if not isinstance(weather_data, dict):
+            st.warning("Weather service returned an invalid response.")
+            return
 
         current = weather_data.get("current", {})
         daily = weather_data.get("daily", {})
 
-        if not current:
-
-            st.warning(
-                "Current weather information is unavailable."
-            )
-
+        if not isinstance(current, dict) or not current:
+            st.warning("Current weather information is unavailable.")
             return
 
-        temperature = current.get("temperature_2m")
+        if not isinstance(daily, dict):
+            daily = {}
 
-        humidity = current.get("relative_humidity_2m")
-
-        apparent_temperature = current.get("apparent_temperature")
-
-        precipitation = current.get("precipitation")
-
-        wind_speed = current.get("wind_speed_10m")
+        temperature = safe_float(current.get("temperature_2m"))
+        humidity = safe_float(current.get("relative_humidity_2m"))
+        apparent_temperature = safe_float(current.get("apparent_temperature"))
+        precipitation = safe_float(current.get("precipitation"))
+        wind_speed = safe_float(current.get("wind_speed_10m"))
 
         weather_code = current.get("weather_code")
-
         weather_time = current.get("time")
 
         uv_values = daily.get("uv_index_max", [])
         max_values = daily.get("temperature_2m_max", [])
         min_values = daily.get("temperature_2m_min", [])
 
-        uv_index = uv_values[0] if uv_values else None
-
-        max_temp = max_values[0] if max_values else None
-
-        min_temp = min_values[0] if min_values else None
+        uv_index = safe_float(uv_values[0]) if isinstance(uv_values, list) and uv_values else None
+        max_temp = safe_float(max_values[0]) if isinstance(max_values, list) and max_values else None
+        min_temp = safe_float(min_values[0]) if isinstance(min_values, list) and min_values else None
 
         # AIR QUALITY
 
         air_data = {}
 
         try:
-
-            air_data = get_live_air_quality(
-                latitude,
-                longitude
-            )
+            air_data = get_live_air_quality(latitude, longitude)
 
         except requests.exceptions.RequestException:
-
             st.warning(
                 "Air-quality service is temporarily unavailable. "
                 "Weather information is still displayed."
             )
 
         aqi = get_nearest_air_quality_value(
-            air_data,
-            "us_aqi",
-            weather_time
+            air_data, "us_aqi", weather_time
         )
 
         pm25 = get_nearest_air_quality_value(
-            air_data,
-            "pm2_5",
-            weather_time
+            air_data, "pm2_5", weather_time
         )
 
         pm10 = get_nearest_air_quality_value(
-            air_data,
-            "pm10",
-            weather_time
+            air_data, "pm10", weather_time
         )
 
         aqi_label, aqi_explanation = get_aqi_description(aqi)
 
         # LOCATION
 
-        st.markdown(
-            "#### 📍 Environmental Conditions"
-        )
+        st.markdown("#### 📍 Environmental Conditions")
 
         st.write(
             f"**Location:** {location.get('name', city)}, "
             f"{location.get('country', '')}"
         )
 
-        st.write(
-            f"**Weather:** {get_weather_description(weather_code)}"
-        )
+        weather_description = get_weather_description(weather_code)
+
+        st.write(f"**Weather:** {weather_description}")
 
         st.caption(
             f"Weather reading time: {weather_time or 'Unavailable'}"
@@ -675,32 +661,24 @@ def display_environmental_analysis(city):
 
         col1.metric(
             "🌡️ Temperature",
-            f"{temperature} °C"
-            if temperature is not None else "N/A"
+            f"{temperature} °C" if temperature is not None else "N/A"
         )
 
         col2.metric(
             "💧 Humidity",
-            f"{humidity}%"
-            if humidity is not None else "N/A"
+            f"{humidity}%" if humidity is not None else "N/A"
         )
 
         col3.metric(
             "☀️ UV Index",
-            f"{uv_index}"
-            if uv_index is not None else "N/A"
+            f"{uv_index}" if uv_index is not None else "N/A"
         )
 
-        col4.metric(
-            "🌫️ Air Quality",
-            aqi_label
-        )
+        col4.metric("🌫️ Air Quality", aqi_label)
 
-        # ADDITIONAL WEATHER INFORMATION
+        # ADDITIONAL INFORMATION
 
-        with st.expander(
-            "View additional environmental readings"
-        ):
+        with st.expander("View additional environmental readings"):
 
             extra1, extra2, extra3 = st.columns(3)
 
@@ -733,27 +711,22 @@ def display_environmental_analysis(city):
             )
 
             st.write(
-                f"**US AQI:** "
-                f"{aqi if aqi is not None else 'Unavailable'}"
+                f"**US AQI:** {aqi if aqi is not None else 'Unavailable'}"
             )
 
             st.write(
-                f"**PM2.5:** "
-                f"{pm25 if pm25 is not None else 'Unavailable'}"
+                f"**PM2.5:** {pm25 if pm25 is not None else 'Unavailable'}"
             )
 
             st.write(
-                f"**PM10:** "
-                f"{pm10 if pm10 is not None else 'Unavailable'}"
+                f"**PM10:** {pm10 if pm10 is not None else 'Unavailable'}"
             )
 
             st.caption(aqi_explanation)
 
-        # ENVIRONMENTAL RECOMMENDATIONS
+        # RECOMMENDATIONS
 
-        st.markdown(
-            "#### 🌿 Environmental Skin-Care Recommendations"
-        )
+        st.markdown("#### 🌿 Environmental Skin-Care Recommendations")
 
         recommendations = generate_environmental_recommendations(
             temperature,
@@ -764,7 +737,6 @@ def display_environmental_analysis(city):
         )
 
         for recommendation in recommendations:
-
             st.success(recommendation)
 
         st.caption(
@@ -773,49 +745,31 @@ def display_environmental_analysis(city):
             "not represent conditions at the patient's exact location."
         )
 
-        st.session_state[
-            "last_environmental_analysis"
-        ] = {
-
+        st.session_state["last_environmental_analysis"] = {
             "city": location.get("name", city),
-
             "country": location.get("country", ""),
-
             "temperature": temperature,
-
             "humidity": humidity,
-
             "uv_index": uv_index,
-
             "aqi": aqi,
-
             "pm25": pm25,
-
             "pm10": pm10,
-
-            "weather_description": get_weather_description(
-                weather_code
-            ),
-
+            "weather_description": weather_description,
             "recommendations": recommendations
-
         }
 
     except requests.exceptions.Timeout:
-
         st.warning(
             "The weather service took too long to respond. "
             "Please try again later."
         )
 
     except requests.exceptions.RequestException as error:
-
         st.warning(
             f"Unable to retrieve environmental information: {error}"
         )
 
     except Exception as error:
-
         st.warning(
             f"Environmental analysis could not be completed: {error}"
         )
@@ -827,8 +781,20 @@ def display_environmental_analysis(city):
 
 def check_image_quality(image_bytes):
 
-    result = {
+    if not isinstance(image_bytes, (bytes, bytearray)) or not image_bytes:
+        return {
+            "valid": False,
+            "warnings": [],
+            "errors": ["The selected image is empty or invalid."],
+            "width": 0,
+            "height": 0,
+            "format": "Unknown",
+            "size_mb": 0.0,
+            "brightness": None,
+            "sharpness_score": None
+        }
 
+    result = {
         "valid": True,
         "warnings": [],
         "errors": [],
@@ -837,69 +803,62 @@ def check_image_quality(image_bytes):
         "format": "Unknown",
         "size_mb": len(image_bytes) / (1024 * 1024),
         "brightness": None,
-        "sharpness_score": None,
-
+        "sharpness_score": None
     }
 
     if result["size_mb"] > MAX_IMAGE_SIZE_MB:
-
         result["valid"] = False
-
         result["errors"].append(
             f"Image exceeds the {MAX_IMAGE_SIZE_MB} MB limit."
         )
+        return result
 
     try:
 
         with Image.open(BytesIO(image_bytes)) as img:
-
             result["format"] = img.format or "Unknown"
-
             result["width"], result["height"] = img.size
-
             img.verify()
 
         if result["format"] not in ("JPEG", "PNG"):
-
             result["valid"] = False
-
             result["errors"].append(
                 "Unsupported format. Please upload JPG or PNG."
             )
+            return result
 
         if (
             result["width"] < MIN_IMAGE_WIDTH
             or result["height"] < MIN_IMAGE_HEIGHT
         ):
-
             result["valid"] = False
-
             result["errors"].append(
                 f"Minimum resolution is {MIN_IMAGE_WIDTH} x "
                 f"{MIN_IMAGE_HEIGHT} pixels."
             )
+            return result
 
         with Image.open(BytesIO(image_bytes)) as img:
-
             grayscale = img.convert("L")
-
             grayscale.thumbnail((800, 800))
 
-            pixels = np.asarray(
-                grayscale,
-                dtype=np.float32
+            pixels = np.asarray(grayscale, dtype=np.float32)
+
+        if pixels.size == 0:
+            result["valid"] = False
+            result["errors"].append(
+                "The selected image contains no readable pixel data."
             )
+            return result
 
         result["brightness"] = float(np.mean(pixels))
 
         if result["brightness"] < 35:
-
             result["warnings"].append(
                 "Image appears very dark. Try better lighting."
             )
 
         elif result["brightness"] > 220:
-
             result["warnings"].append(
                 "Image appears very bright. Avoid glare or direct flash."
             )
@@ -907,34 +866,23 @@ def check_image_quality(image_bytes):
         if pixels.shape[0] >= 3 and pixels.shape[1] >= 3:
 
             laplacian = (
-
                 -4 * pixels[1:-1, 1:-1]
-
                 + pixels[:-2, 1:-1]
-
                 + pixels[2:, 1:-1]
-
                 + pixels[1:-1, :-2]
-
                 + pixels[1:-1, 2:]
-
             )
 
-            result["sharpness_score"] = float(
-                np.var(laplacian)
-            )
+            result["sharpness_score"] = float(np.var(laplacian))
 
             if result["sharpness_score"] < 80:
-
                 result["warnings"].append(
                     "Image may be blurry. Hold the camera steady "
                     "and retake it."
                 )
 
     except Exception as error:
-
         result["valid"] = False
-
         result["errors"].append(
             f"Unable to read image: {error}"
         )
@@ -946,11 +894,7 @@ def check_image_quality(image_bytes):
 # SAVE ORIGINAL IMAGE FOR XAI
 # ============================================================
 
-def save_original_image(
-    image_bytes,
-    filename,
-    analysis_id
-):
+def save_original_image(image_bytes, filename, analysis_id):
 
     try:
 
@@ -968,10 +912,7 @@ def save_original_image(
         extension = Path(filename).suffix.lower()
 
         if extension not in (".jpg", ".jpeg", ".png"):
-
             extension = ".jpg"
-
-        unique_id = uuid.uuid4().hex[:8]
 
         analysis_name = re.sub(
             r"[^A-Za-z0-9_-]",
@@ -979,23 +920,22 @@ def save_original_image(
             str(analysis_id)
         )
 
+        unique_id = uuid.uuid4().hex[:8]
+
         saved_filename = (
             f"analysis_{analysis_name}_{safe_name}_{unique_id}"
             f"{extension}"
         )
 
         saved_path = ORIGINAL_IMAGE_DIR / saved_filename
-
         saved_path.write_bytes(image_bytes)
 
         return saved_path
 
     except Exception as error:
-
         st.warning(
             f"Could not save original image for XAI: {error}"
         )
-
         return None
 
 
@@ -1010,16 +950,10 @@ def resolve_project_file(file_path):
 
     try:
 
-        path = Path(
-            str(file_path).replace("\\", "/")
-        )
+        path = Path(str(file_path).replace("\\", "/"))
 
         if path.is_absolute():
-
-            if path.is_file():
-                return path
-
-            return None
+            return path if path.is_file() else None
 
         resolved = PROJECT_ROOT / path
 
@@ -1027,7 +961,6 @@ def resolve_project_file(file_path):
             return resolved
 
     except (OSError, ValueError, TypeError):
-
         pass
 
     return None
@@ -1037,34 +970,27 @@ def resolve_project_file(file_path):
 # IMAGE DISPLAY
 # ============================================================
 
-def prepare_display_image(
-    image_path,
-    size=(500, 400)
-):
+def prepare_display_image(image_path, size=(500, 400)):
 
-    image = Image.open(
-        image_path
-    ).convert("RGB")
+    with Image.open(image_path) as source:
 
-    image.thumbnail(
-        size,
-        Image.Resampling.LANCZOS
-    )
+        image = source.convert("RGB")
 
-    canvas = Image.new(
-        "RGB",
-        size,
-        (245, 247, 250)
-    )
+        image.thumbnail(
+            size,
+            Image.Resampling.LANCZOS
+        )
 
-    x = (size[0] - image.width) // 2
+        canvas = Image.new(
+            "RGB",
+            size,
+            (245, 247, 250)
+        )
 
-    y = (size[1] - image.height) // 2
+        x = (size[0] - image.width) // 2
+        y = (size[1] - image.height) // 2
 
-    canvas.paste(
-        image,
-        (x, y)
-    )
+        canvas.paste(image, (x, y))
 
     return canvas
 
@@ -1075,15 +1001,8 @@ def prepare_display_image(
 
 def display_prediction_scores(all_predictions):
 
-    if (
-        not isinstance(all_predictions, list)
-        or not all_predictions
-    ):
-
-        st.info(
-            "Prediction score details are not available."
-        )
-
+    if not isinstance(all_predictions, list) or not all_predictions:
+        st.info("Prediction score details are not available.")
         return
 
     scores = []
@@ -1110,74 +1029,75 @@ def display_prediction_scores(all_predictions):
         if raw_score is None:
             raw_score = item.get("score")
 
-        try:
+        score = safe_float(raw_score)
 
-            score = float(raw_score)
-
-            if not np.isfinite(score):
-                continue
-
-            scores.append({
-                "name": str(name),
-                "score": score
-            })
-
-        except (TypeError, ValueError):
-
+        if score is None:
             continue
 
+        scores.append({
+            "name": str(name),
+            "score": score
+        })
+
     if not scores:
-
-        st.info(
-            "No valid prediction scores were returned."
-        )
-
+        st.info("No valid prediction scores were returned.")
         return
 
-    total = sum(
-        item["score"] for item in scores
+    total = sum(item["score"] for item in scores)
+
+    all_nonnegative = all(item["score"] >= 0 for item in scores)
+
+    percentage_distribution = (
+        all_nonnegative and 95 <= total <= 105
     )
 
-    normalized_distribution = (
-        all(item["score"] >= 0 for item in scores)
-        and 95 <= total <= 105
+    fractional_distribution = (
+        all_nonnegative and 0.95 <= total <= 1.05
     )
 
-    if normalized_distribution:
-
+    if percentage_distribution:
         st.caption(
-            "The returned class probabilities form an "
-            "approximately normalized distribution."
+            "The returned class scores form an approximately "
+            "normalized percentage distribution."
+        )
+
+    elif fractional_distribution:
+        st.caption(
+            "The returned class scores form an approximately "
+            "normalized distribution. Values are converted to "
+            "percentages for display."
         )
 
     else:
-
         st.warning(
             "The returned class scores do not add up to approximately "
-            "100%. They are displayed as API-reported scores, not as "
-            "a normalized probability distribution."
+            "100% or 1.0. They are displayed as API-reported values and "
+            "are not presented as a normalized percentage distribution."
         )
 
     for item in scores:
 
         score = item["score"]
 
-        st.markdown(
-            f"**{item['name']} — {score:.2f}"
-            f"{'%' if normalized_distribution else ''}**"
-        )
+        if percentage_distribution:
+            display_score = score
 
-        if normalized_distribution:
-
-            st.progress(
-                min(max(score / 100, 0.0), 1.0)
-            )
+        elif fractional_distribution:
+            display_score = score * 100
 
         else:
-
-            st.caption(
-                f"Reported score: {score:.4f}"
+            st.markdown(
+                f"**{item['name']} — {score:.4f}**"
             )
+            continue
+
+        st.markdown(
+            f"**{item['name']} — {display_score:.2f}%**"
+        )
+
+        st.progress(
+            min(max(display_score / 100, 0.0), 1.0)
+        )
 
 
 # ============================================================
@@ -1195,16 +1115,23 @@ page_header(
 # 1. PATIENT INFORMATION
 # ============================================================
 
-st.markdown(
-    "### 1. Patient Information"
-)
+st.markdown("### 1. Patient Information")
 
 with st.container(border=True):
+
+    default_patient_id = st.session_state.get(
+        "last_patient_id", 10
+    )
+
+    try:
+        default_patient_id = max(1, int(default_patient_id))
+    except (TypeError, ValueError, OverflowError):
+        default_patient_id = 10
 
     patient_id = st.number_input(
         "Patient ID",
         min_value=1,
-        value=10,
+        value=default_patient_id,
         step=1,
         key="analysis_patient_id"
     )
@@ -1218,15 +1145,11 @@ with st.container(border=True):
 # 2. PATIENT SYMPTOM HISTORY
 # ============================================================
 
-st.markdown(
-    "### 2. Patient Symptom History"
-)
+st.markdown("### 2. Patient Symptom History")
 
 with st.container(border=True):
 
-    st.markdown(
-        "#### 1. When did you first notice the skin problem?"
-    )
+    st.markdown("#### When did you first notice the skin problem?")
 
     onset_known = st.checkbox(
         "I know the approximate date",
@@ -1245,7 +1168,7 @@ with st.container(border=True):
         )
 
     st.markdown(
-        "#### 2. Which city or region were you living in during that period?"
+        "#### Which city or region were you living in during that period?"
     )
 
     symptom_region = st.text_input(
@@ -1254,9 +1177,7 @@ with st.container(border=True):
         key="symptom_region"
     )
 
-    st.markdown(
-        "#### 3. How long have you experienced the symptoms?"
-    )
+    st.markdown("#### How long have you experienced the symptoms?")
 
     symptom_duration = st.selectbox(
         "Duration of symptoms",
@@ -1282,9 +1203,7 @@ with st.container(border=True):
 # 3. ENVIRONMENTAL LOCATION
 # ============================================================
 
-st.markdown(
-    "### 3. Environmental Location"
-)
+st.markdown("### 3. Environmental Location")
 
 with st.container(border=True):
 
@@ -1305,107 +1224,184 @@ with st.container(border=True):
 
 
 # ============================================================
-# 4. IMAGE UPLOAD
+# 4. IMAGE UPLOAD OR CAMERA CAPTURE
 # ============================================================
 
-st.markdown(
-    "### 4. Upload Skin Image"
-)
+st.markdown("### 4. Upload or Capture Skin Image")
+
+if "skinai_camera_open" not in st.session_state:
+    st.session_state["skinai_camera_open"] = False
+
+if "skinai_captured_image" not in st.session_state:
+    st.session_state["skinai_captured_image"] = None
+
+if "skinai_camera_generation" not in st.session_state:
+    st.session_state["skinai_camera_generation"] = 0
+
 
 with st.container(border=True):
 
-    uploaded_file = st.file_uploader(
-        "Choose a skin image",
-        type=["jpg", "jpeg", "png"],
-        help="Upload a clear image of the skin lesion.",
-        key="analysis_image_upload"
-    )
+    upload_col, camera_col = st.columns(2, gap="large")
 
+    with upload_col:
 
-# ============================================================
-# IMAGE PREVIEW AND QUALITY REPORT
-# ============================================================
+        st.markdown("#### 📁 Upload Image")
 
-quality_result = None
-
-quality_acknowledged = False
-
-if uploaded_file is not None:
-
-    image_bytes = uploaded_file.getvalue()
-
-    quality_result = check_image_quality(
-        image_bytes
-    )
-
-    st.markdown(
-        "### Image Preview"
-    )
-
-    try:
-
-        image = Image.open(
-            BytesIO(image_bytes)
+        uploaded_file = st.file_uploader(
+            "Choose a skin image",
+            type=["jpg", "jpeg", "png"],
+            help="Upload a clear JPG, JPEG or PNG skin image.",
+            key="analysis_image_upload"
         )
 
-        preview_col1, preview_col2, preview_col3 = st.columns(
-            [1, 2, 1]
-        )
+    with camera_col:
 
-        with preview_col2:
+        st.markdown("#### 📷 Use Camera")
 
-            st.image(
-                image,
-                caption="Uploaded Skin Image",
-                width=500
+        if not st.session_state["skinai_camera_open"]:
+
+            st.caption(
+                "Camera is currently closed. "
+                "Click below when you want to take a photo."
             )
 
-        st.markdown(
-            "### Image Quality Check"
-        )
+            if st.button(
+                "📷 Open Camera",
+                use_container_width=True,
+                key="open_skinai_camera"
+            ):
 
-        q1, q2, q3 = st.columns(3)
+                st.session_state["skinai_captured_image"] = None
+                st.session_state["skinai_camera_generation"] += 1
+                st.session_state["skinai_camera_open"] = True
 
-        q1.metric(
-            "Resolution",
-            f'{quality_result["width"]} x '
-            f'{quality_result["height"]}'
-        )
-
-        q2.metric(
-            "File Size",
-            f'{quality_result["size_mb"]:.2f} MB'
-        )
-
-        q3.metric(
-            "Format",
-            quality_result["format"]
-        )
-
-        if quality_result["valid"]:
-
-            st.success(
-                "Basic image checks passed."
-            )
+                st.rerun()
 
         else:
 
-            st.error(
-                "This image cannot be submitted for analysis."
+            st.caption(
+                "Position the skin area and click Take Photo."
             )
 
-        for error in quality_result["errors"]:
+            camera_key = (
+                f"analysis_camera_input_"
+                f"{st.session_state['skinai_camera_generation']}"
+            )
 
-            st.error(error)
+            camera_file = st.camera_input(
+                "Take Photo",
+                key=camera_key
+            )
 
-        for warning in quality_result["warnings"]:
+            if camera_file is not None:
+                st.session_state["skinai_captured_image"] = camera_file
 
-            st.warning(warning)
+            if st.button(
+                "✖ Close Camera",
+                use_container_width=True,
+                key="close_skinai_camera"
+            ):
 
-        if (
-            quality_result["warnings"]
-            and quality_result["valid"]
-        ):
+                st.session_state["skinai_camera_open"] = False
+                st.session_state["skinai_captured_image"] = None
+                st.session_state["skinai_camera_generation"] += 1
+
+                st.rerun()
+
+    captured_image = st.session_state.get("skinai_captured_image")
+
+    if captured_image is not None:
+
+        selected_image = captured_image
+        image_source = "Camera Capture"
+
+        if uploaded_file is not None:
+            st.info(
+                "Both images are available. "
+                "The camera-captured image will be used."
+            )
+
+    elif uploaded_file is not None:
+
+        selected_image = uploaded_file
+        image_source = "Uploaded Image"
+
+    else:
+
+        selected_image = None
+        image_source = None
+
+    if selected_image is not None:
+        st.success(f"Selected image source: {image_source}")
+
+
+# ============================================================
+# 5. IMAGE PREVIEW AND QUALITY REPORT
+# ============================================================
+
+quality_result = None
+quality_acknowledged = False
+
+if selected_image is not None:
+
+    image_bytes = selected_image.getvalue()
+
+    quality_result = check_image_quality(image_bytes)
+
+    st.markdown("### 5. Image Preview")
+
+    try:
+
+        image = Image.open(BytesIO(image_bytes)).convert("RGB")
+
+        preview_col1, preview_col2, preview_col3 = st.columns([1, 2, 1])
+
+        with preview_col2:
+            st.image(
+                image,
+                caption=image_source,
+                width=500
+            )
+
+        st.markdown("### Image Quality Check")
+
+        if quality_result["valid"]:
+
+            st.success("Basic image checks passed.")
+
+            q1, q2, q3 = st.columns(3)
+
+            q1.metric(
+                "Resolution",
+                f'{quality_result["width"]} x {quality_result["height"]}'
+            )
+
+            q2.metric(
+                "File Size",
+                f'{quality_result["size_mb"]:.2f} MB'
+            )
+
+            q3.metric("Format", quality_result["format"])
+
+        else:
+
+            st.error("This image cannot be submitted for analysis.")
+
+            for error in quality_result["errors"]:
+                st.error(error)
+
+        if quality_result["valid"] and quality_result["warnings"]:
+
+            st.warning("Image quality warnings detected.")
+
+            for warning in quality_result["warnings"]:
+                st.warning(warning)
+
+            st.info(
+                "Retaking the image is recommended. "
+                "Try better lighting, hold the camera steady "
+                "and keep the skin area in focus."
+            )
 
             quality_acknowledged = st.checkbox(
                 "I understand the image quality warnings "
@@ -1413,16 +1409,15 @@ if uploaded_file is not None:
                 key="analysis_quality_acknowledged"
             )
 
-        st.caption(
-            "Brightness and blur checks are technical estimates only. "
-            "They do not determine whether an image is medically suitable."
-        )
+        elif quality_result["valid"]:
+
+            st.success(
+                "No major brightness or blur warning was detected."
+            )
 
     except Exception as error:
 
-        st.error(
-            f"Unable to display the uploaded image: {error}"
-        )
+        st.error(f"Unable to display the selected image: {error}")
 
         quality_result = {
             "valid": False,
@@ -1430,14 +1425,17 @@ if uploaded_file is not None:
             "errors": [str(error)]
         }
 
+    st.caption(
+        "Brightness and blur checks are technical estimates only. "
+        "They do not determine whether an image is medically suitable."
+    )
+
 
 # ============================================================
-# 5. ANALYZE BUTTON
+# 6. RUN ANALYSIS
 # ============================================================
 
-st.markdown(
-    "### 5. Run Analysis"
-)
+st.markdown("### 6. Run Analysis")
 
 analyze_button = st.button(
     "🔬 Analyze Image",
@@ -1453,21 +1451,19 @@ analyze_button = st.button(
 
 if analyze_button:
 
-    if uploaded_file is None:
+    if selected_image is None:
 
         st.warning(
-            "Please upload a skin image first."
+            "Please upload a skin image or capture a photo first."
         )
 
     else:
 
         try:
 
-            image_bytes = uploaded_file.getvalue()
+            image_bytes = selected_image.getvalue()
 
-            quality_result = check_image_quality(
-                image_bytes
-            )
+            quality_result = check_image_quality(image_bytes)
 
             if not quality_result["valid"]:
 
@@ -1488,25 +1484,38 @@ if analyze_button:
 
                 st.stop()
 
-            # ------------------------------------------------
-            # PREPARE IMAGE REQUEST
-            # ------------------------------------------------
+            st.session_state.pop(
+                "last_environmental_analysis",
+                None
+            )
+
+            st.session_state.pop(
+                "last_analysis",
+                None
+            )
+
+            original_filename = getattr(
+                selected_image,
+                "name",
+                None
+            ) or "skin_image.jpg"
+
+            original_content_type = getattr(
+                selected_image,
+                "type",
+                None
+            ) or "image/jpeg"
 
             files = {
                 "file": (
-                    uploaded_file.name,
+                    original_filename,
                     BytesIO(image_bytes),
-                    uploaded_file.type or "application/octet-stream"
+                    original_content_type
                 )
             }
 
-            # ------------------------------------------------
-            # PREPARE PATIENT AND SYMPTOM DATA
-            # ------------------------------------------------
-
             data = {
-
-                "patient_id": str(patient_id),
+                "patient_id": str(int(patient_id)),
 
                 "symptom_onset_date": (
                     symptom_onset_date.isoformat()
@@ -1521,16 +1530,9 @@ if analyze_button:
                     if symptom_duration != "Not specified"
                     else ""
                 )
-
             }
 
-            # ------------------------------------------------
-            # BACKEND REQUEST
-            # ------------------------------------------------
-
-            with st.spinner(
-                "Analyzing image using SkinAI..."
-            ):
+            with st.spinner("Analyzing image using SkinAI..."):
 
                 response = requests.post(
                     f"{BACKEND_URL}/upload-image",
@@ -1539,20 +1541,16 @@ if analyze_button:
                     timeout=120
                 )
 
-            # =================================================
             # SUCCESS
-            # =================================================
 
             if response.status_code == 200:
 
-                result = response.json()
+                result = safe_response_json(response)
 
-                if not isinstance(result, dict):
-
+                if not result:
                     st.error(
-                        "The backend returned an unexpected response."
+                        "The backend returned an invalid or empty JSON response."
                     )
-
                     st.stop()
 
                 analysis_id = result.get(
@@ -1562,141 +1560,104 @@ if analyze_button:
 
                 saved_original = save_original_image(
                     image_bytes,
-                    uploaded_file.name,
+                    original_filename,
                     analysis_id
                 )
 
                 if saved_original:
 
-                    result["original_image_path"] = str(
-                        saved_original.relative_to(PROJECT_ROOT)
-                    )
+                    relative_original = saved_original.relative_to(
+                        PROJECT_ROOT
+                    ).as_posix()
 
-                if (
-                    not result.get("image_path")
-                    and saved_original
-                ):
+                    result["original_image_path"] = relative_original
 
-                    result["image_path"] = str(
-                        saved_original.relative_to(PROJECT_ROOT)
-                    )
+                    if not result.get("image_path"):
+                        result["image_path"] = relative_original
 
                 st.session_state["last_analysis"] = result
+                st.session_state["last_patient_id"] = int(patient_id)
 
-                st.session_state["last_patient_id"] = patient_id
+                st.success("Image analysis completed successfully.")
 
-                st.success(
-                    "Image analysis completed successfully."
-                )
+                # 7. SAVED PATIENT SYMPTOM HISTORY
 
-                # =============================================
-                # 6. SAVED PATIENT SYMPTOM HISTORY
-                # =============================================
+                st.markdown("### 7. Patient Symptom History")
 
-                st.markdown(
-                    "### 6. Patient Symptom History"
-                )
+                saved_symptoms = result.get("symptom_history", {})
 
-                saved_symptoms = result.get(
-                    "symptom_history",
-                    {}
-                )
+                if not isinstance(saved_symptoms, dict):
+                    saved_symptoms = {}
 
                 with st.container(border=True):
 
                     st.write(
                         "**First noticed:**",
-                        saved_symptoms.get(
-                            "symptom_onset_date"
-                        ) or "Not provided"
+                        safe_text(
+                            saved_symptoms.get("symptom_onset_date")
+                        )
                     )
 
                     st.write(
                         "**Historical location:**",
-                        saved_symptoms.get(
-                            "symptom_region"
-                        ) or "Not provided"
+                        safe_text(
+                            saved_symptoms.get("symptom_region")
+                        )
                     )
 
                     st.write(
                         "**Symptom duration:**",
-                        saved_symptoms.get(
-                            "symptom_duration"
-                        ) or "Not provided"
+                        safe_text(
+                            saved_symptoms.get("symptom_duration")
+                        )
                     )
 
-                # =============================================
-                # 7. ANALYSIS RESULT
-                # =============================================
+                # 8. ANALYSIS RESULT
 
-                st.markdown(
-                    "### 7. Analysis Result"
-                )
+                st.markdown("### 8. Analysis Result")
 
-                prediction = result.get(
-                    "prediction",
+                prediction = safe_text(
+                    result.get("prediction"),
                     "N/A"
                 )
 
-                confidence = result.get(
-                    "confidence",
-                    0
-                )
-
-                try:
-
-                    confidence = float(confidence)
-
-                    if not np.isfinite(confidence):
-                        confidence = 0.0
-
-                except (TypeError, ValueError):
-
-                    confidence = 0.0
+                confidence = safe_float(result.get("confidence"))
 
                 col1, col2, col3 = st.columns(3)
 
                 col1.metric(
                     "Patient ID",
-                    result.get("patient_id", patient_id)
+                    result.get("patient_id", int(patient_id))
                 )
 
-                col2.metric(
-                    "Prediction",
-                    prediction
-                )
+                col2.metric("Prediction", prediction)
 
                 col3.metric(
                     "Confidence",
                     f"{confidence:.2f}%"
+                    if confidence is not None and 0 <= confidence <= 100
+                    else "N/A"
                 )
 
-                # =============================================
-                # 8. PREDICTION SCORES
-                # =============================================
-
-                st.markdown(
-                    "### 8. Prediction Scores"
+                st.caption(
+                    "This is an AI-generated prediction, not a confirmed "
+                    "medical diagnosis. Confidence is the model's reported "
+                    "score and does not represent diagnostic certainty."
                 )
+
+                # 9. PREDICTION SCORES
+
+                st.markdown("### 9. Prediction Scores")
 
                 with st.container(border=True):
-
                     display_prediction_scores(
-                        result.get(
-                            "all_predictions",
-                            []
-                        )
+                        result.get("all_predictions", [])
                     )
 
-                # =============================================
-                # 9. EXPLAINABLE AI
-                # =============================================
+                # 10. EXPLAINABLE AI
 
                 st.markdown("---")
-
-                st.markdown(
-                    "### 9. Explainable AI"
-                )
+                st.markdown("### 10. Explainable AI")
 
                 st.info(
                     "Grad-CAM highlights image regions that contributed "
@@ -1713,18 +1674,14 @@ if analyze_button:
                     result.get("heatmap_path")
                 )
 
-                image_col, space_col, heatmap_col = st.columns(
-                    [1, 0.18, 1],
+                image_col, heatmap_col = st.columns(
+                    2,
                     gap="large"
                 )
 
-                # ORIGINAL IMAGE
-
                 with image_col:
 
-                    st.markdown(
-                        "#### 🖼️ Original Skin Image"
-                    )
+                    st.markdown("#### 🖼️ Original Skin Image")
 
                     if original_file:
 
@@ -1738,33 +1695,22 @@ if analyze_button:
                             st.image(
                                 original_display,
                                 caption="Original uploaded image",
-                                width=500
+                                width="stretch"
                             )
 
                         except Exception as error:
-
                             st.error(
                                 f"Could not display original image: {error}"
                             )
 
                     else:
-
                         st.warning(
                             "Original image could not be located."
                         )
 
-                # SPACE
-
-                with space_col:
-                    st.write("")
-
-                # HEATMAP
-
                 with heatmap_col:
 
-                    st.markdown(
-                        "#### 🧠 Grad-CAM Heatmap"
-                    )
+                    st.markdown("#### 🧠 Grad-CAM Heatmap")
 
                     if heatmap_file:
 
@@ -1778,7 +1724,7 @@ if analyze_button:
                             st.image(
                                 heatmap_display,
                                 caption="Grad-CAM explanation",
-                                width=500
+                                width="stretch"
                             )
 
                             st.success(
@@ -1786,7 +1732,6 @@ if analyze_button:
                             )
 
                         except Exception as error:
-
                             st.error(
                                 f"Could not display heatmap: {error}"
                             )
@@ -1798,23 +1743,15 @@ if analyze_button:
                         )
 
                         if result.get("heatmap_path"):
-
                             st.caption(
-                                f"Backend path: "
-                                f"{result.get('heatmap_path')}"
+                                f"Backend path: {result.get('heatmap_path')}"
                             )
 
-                # =============================================
-                # 10. MEDICAL INFORMATION
-                # =============================================
+                # 11. MEDICAL INFORMATION
 
-                display_medical_information(
-                    prediction
-                )
+                display_medical_information(prediction)
 
-                # =============================================
-                # 11. ENVIRONMENTAL SKIN HEALTH
-                # =============================================
+                # 12. ENVIRONMENTAL SKIN HEALTH
 
                 if weather_city.strip():
 
@@ -1827,7 +1764,7 @@ if analyze_button:
                     st.markdown("---")
 
                     st.markdown(
-                        "### 11. Environmental Skin Health Analysis"
+                        "### 12. Environmental Skin Health Analysis"
                     )
 
                     st.info(
@@ -1835,14 +1772,7 @@ if analyze_button:
                         "no city was entered."
                     )
 
-                    st.session_state.pop(
-                        "last_environmental_analysis",
-                        None
-                    )
-
-            # =================================================
             # ERROR HANDLING
-            # =================================================
 
             elif response.status_code == 404:
 
@@ -1853,22 +1783,14 @@ if analyze_button:
 
             elif response.status_code == 400:
 
-                try:
+                error_data = safe_response_json(response)
 
-                    error_data = response.json()
-
-                    st.error(
-                        error_data.get(
-                            "detail",
-                            "Invalid request."
-                        )
-                    )
-
-                except Exception:
-
-                    st.error(
+                st.error(
+                    safe_text(
+                        error_data.get("detail"),
                         "Invalid request."
                     )
+                )
 
             else:
 
@@ -1877,15 +1799,12 @@ if analyze_button:
                     f"{response.status_code}."
                 )
 
-                try:
+                error_data = safe_response_json(response)
 
-                    st.json(
-                        response.json()
-                    )
-
-                except Exception:
-
-                    st.write(response.text)
+                if error_data:
+                    st.json(error_data)
+                else:
+                    st.write(response.text[:2000])
 
         except requests.exceptions.ConnectionError:
 
@@ -1900,10 +1819,16 @@ if analyze_button:
                 "The analysis took too long. Please try again."
             )
 
+        except requests.exceptions.RequestException as error:
+
+            st.error(
+                f"Backend communication error: {error}"
+            )
+
         except Exception as error:
 
             st.error(
-                f"An error occurred: {str(error)}"
+                f"An error occurred: {error}"
             )
 
 

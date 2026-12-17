@@ -1,6 +1,7 @@
 
 import streamlit as st
 import requests
+import math
 
 from app.frontend.style import (
     apply_skinai_style,
@@ -9,6 +10,14 @@ from app.frontend.style import (
     medical_disclaimer,
     footer
 )
+
+
+# ============================================================
+# PROJECT CONFIGURATION
+# ============================================================
+
+BACKEND_URL = "http://127.0.0.1:8001"
+
 
 # ============================================================
 # PAGE CONFIGURATION
@@ -23,7 +32,132 @@ st.set_page_config(
 apply_skinai_style()
 sidebar_navigation()
 
-BACKEND_URL = "http://127.0.0.1:8001"
+
+# ============================================================
+# HELPER FUNCTIONS
+# ============================================================
+
+def safe_response_json(response):
+    try:
+        data = response.json()
+
+        if isinstance(data, dict):
+            return data
+
+        return {}
+
+    except (ValueError, TypeError):
+        return {}
+
+
+def safe_text(value, default="N/A"):
+    if value is None:
+        return default
+
+    try:
+        result = str(value).strip()
+
+        if not result or result.lower() in {
+            "none",
+            "null",
+            "nan"
+        }:
+            return default
+
+        return result
+
+    except Exception:
+        return default
+
+
+def safe_confidence(value):
+    if value is None or isinstance(value, bool):
+        return None
+
+    try:
+        number = float(value)
+
+        if not math.isfinite(number):
+            return None
+
+        if number < 0 or number > 100:
+            return None
+
+        return number
+
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def get_patient_id(data):
+    if not isinstance(data, dict):
+        return None
+
+    patient_id = data.get(
+        "id",
+        data.get("patient_id")
+    )
+
+    if patient_id is None:
+
+        patient_data = data.get("patient")
+
+        if isinstance(patient_data, dict):
+            patient_id = patient_data.get(
+                "id",
+                patient_data.get("patient_id")
+            )
+
+    try:
+        if patient_id is not None:
+            return int(patient_id)
+
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+    return None
+
+
+def get_history_records(data):
+    if not isinstance(data, dict):
+        return []
+
+    history = data.get("history", [])
+
+    if not isinstance(history, list):
+        return []
+
+    return [
+        item for item in history
+        if isinstance(item, dict)
+    ]
+
+
+def get_patient_information(data, patient_id):
+    patient_data = data.get("patient")
+
+    if not isinstance(patient_data, dict):
+        patient_data = {}
+
+    return {
+        "patient_id": data.get(
+            "patient_id",
+            patient_data.get("id", patient_id)
+        ),
+        "name": data.get(
+            "patient_name",
+            patient_data.get("name", "N/A")
+        ),
+        "age": data.get(
+            "age",
+            patient_data.get("age", "N/A")
+        ),
+        "gender": data.get(
+            "gender",
+            patient_data.get("gender", "N/A")
+        )
+    }
+
 
 # ============================================================
 # PAGE HEADER
@@ -34,11 +168,29 @@ page_header(
     "Register patients, find existing records, and manage patient information."
 )
 
+
+# ============================================================
+# SESSION STATE
+# ============================================================
+
+if "search_patient_id" not in st.session_state:
+    st.session_state["search_patient_id"] = int(
+        st.session_state.get("last_patient_id", 10)
+    )
+
+if "patient_search_result" not in st.session_state:
+    st.session_state["patient_search_result"] = None
+
+if "patient_search_result_id" not in st.session_state:
+    st.session_state["patient_search_result_id"] = None
+
+
 # ============================================================
 # TWO SIDE-BY-SIDE SECTIONS
 # ============================================================
 
 register_col, search_col = st.columns(2, gap="large")
+
 
 # ============================================================
 # REGISTER NEW PATIENT
@@ -50,7 +202,9 @@ with register_col:
 
     with st.container(border=True):
 
-        st.caption("Enter details to register a new patient.")
+        st.caption(
+            "Enter details to register a new patient."
+        )
 
         name = st.text_input(
             "Patient Name",
@@ -63,6 +217,7 @@ with register_col:
             min_value=1,
             max_value=120,
             value=25,
+            step=1,
             key="patient_age"
         )
 
@@ -81,65 +236,117 @@ with register_col:
             key="register_patient_button"
         ):
 
-            if not name.strip():
-                st.error("Please enter the patient's name.")
+            cleaned_name = name.strip()
+
+            if not cleaned_name:
+
+                st.error(
+                    "Please enter the patient's name."
+                )
+
+            elif len(cleaned_name) > 150:
+
+                st.error(
+                    "Patient name must not exceed 150 characters."
+                )
 
             else:
+
                 try:
+
                     response = requests.post(
                         f"{BACKEND_URL}/patients",
                         json={
-                            "name": name.strip(),
-                            "age": age,
+                            "name": cleaned_name,
+                            "age": int(age),
                             "gender": gender
                         },
-                        timeout=10
+                        timeout=15
                     )
 
                     if response.status_code in [200, 201]:
 
-                        data = response.json()
+                        data = safe_response_json(response)
 
-                        new_patient_id = data.get("id")
+                        new_patient_id = get_patient_id(data)
 
-                        if new_patient_id is None:
-                            new_patient_id = data.get("patient_id")
-
-                        if new_patient_id is None:
-                            patient_data = data.get("patient")
-
-                            if isinstance(patient_data, dict):
-                                new_patient_id = patient_data.get("id")
-
-                        st.success("Patient registered successfully!")
-
-                        if new_patient_id is not None:
-                            st.info(f"Patient ID: {new_patient_id}")
-                        else:
-                            st.warning(
-                                "Patient saved, but Patient ID was not returned."
-                            )
-                            st.json(data)
-
-                    else:
-                        st.error(
-                            f"Unable to register patient. "
-                            f"Server returned {response.status_code}."
+                        st.success(
+                            "Patient registered successfully!"
                         )
 
-                        try:
-                            st.json(response.json())
-                        except Exception:
-                            st.write(response.text)
+                        if new_patient_id is not None:
+
+                            st.session_state["last_patient_id"] = (
+                                new_patient_id
+                            )
+
+                            st.session_state["search_patient_id"] = (
+                                new_patient_id
+                            )
+
+                            st.session_state[
+                                "patient_search_result"
+                            ] = None
+
+                            st.session_state[
+                                "patient_search_result_id"
+                            ] = None
+
+                            st.info(
+                                f"New Patient ID: {new_patient_id}"
+                            )
+
+                        else:
+
+                            st.warning(
+                                "Patient was registered, but the "
+                                "server did not return a recognizable "
+                                "Patient ID."
+                            )
+
+                            if data:
+                                st.json(data)
+
+                    else:
+
+                        st.error(
+                            "Unable to register patient. "
+                            f"Server returned HTTP {response.status_code}."
+                        )
+
+                        error_data = safe_response_json(response)
+
+                        if error_data:
+                            st.json(error_data)
+
+                        else:
+                            st.write(response.text[:1000])
+
+                except requests.exceptions.Timeout:
+
+                    st.error(
+                        "Registration request timed out. "
+                        "Please check the backend and try again."
+                    )
 
                 except requests.exceptions.ConnectionError:
+
                     st.error(
                         "Backend server is not running. "
                         "Please start FastAPI on port 8001."
                     )
 
+                except requests.exceptions.RequestException as error:
+
+                    st.error(
+                        f"Network error: {str(error)}"
+                    )
+
                 except Exception as error:
-                    st.error(f"An error occurred: {str(error)}")
+
+                    st.error(
+                        f"An unexpected error occurred: {str(error)}"
+                    )
 
 
 # ============================================================
@@ -160,7 +367,6 @@ with search_col:
         patient_id = st.number_input(
             "Patient ID",
             min_value=1,
-            value=10,
             step=1,
             key="search_patient_id"
         )
@@ -172,123 +378,72 @@ with search_col:
             key="search_patient_button"
         )
 
+
     # ========================================================
     # SEARCH ACTION
     # ========================================================
 
     if search_patient:
 
+        st.session_state["patient_search_result"] = None
+        st.session_state["patient_search_result_id"] = None
+
         try:
+
             response = requests.get(
-                f"{BACKEND_URL}/patients/{patient_id}/history",
+                f"{BACKEND_URL}/patients/{int(patient_id)}/history",
                 timeout=30
             )
 
             if response.status_code == 200:
 
-                data = response.json()
+                data = safe_response_json(response)
 
-                patient_name = data.get("patient_name", "N/A")
-                patient_age = data.get("age", "N/A")
-                patient_gender = data.get("gender", "N/A")
+                if not data:
 
-                returned_patient_id = data.get(
-                    "patient_id",
-                    patient_id
-                )
-
-                history = data.get("history", [])
-
-                total_analyses = data.get(
-                    "total_analyses",
-                    len(history)
-                )
-
-                st.success("Patient found successfully.")
-
-                # PATIENT INFORMATION
-
-                st.markdown("### 👤 Patient Information")
-
-                col1, col2 = st.columns(2)
-
-                with col1:
-                    st.metric("Patient ID", returned_patient_id)
-                    st.metric("Name", patient_name)
-
-                with col2:
-                    st.metric("Age", patient_age)
-                    st.metric("Gender", patient_gender)
-
-                # ANALYSIS HISTORY
-
-                st.markdown("### 📋 Analysis History")
-
-                if not history:
-                    st.info(
-                        "This patient has no analysis records yet."
+                    st.error(
+                        "The backend returned an invalid or empty response."
                     )
 
                 else:
-                    st.success(
-                        f"{total_analyses} analysis record(s) found."
+
+                    history = get_history_records(data)
+
+                    patient_info = get_patient_information(
+                        data,
+                        int(patient_id)
                     )
 
-                    for analysis in history:
+                    total_analyses = data.get(
+                        "total_analyses",
+                        len(history)
+                    )
 
-                        analysis_id = analysis.get(
-                            "analysis_id",
-                            "N/A"
+                    try:
+                        total_analyses = max(
+                            0,
+                            int(total_analyses)
                         )
+                    except (ValueError, TypeError, OverflowError):
+                        total_analyses = len(history)
 
-                        disease = analysis.get(
-                            "predicted_disease",
-                            "Pending"
-                        )
+                    result = {
+                        "patient": patient_info,
+                        "history": history,
+                        "total_analyses": total_analyses
+                    }
 
-                        confidence = analysis.get("confidence")
+                    st.session_state[
+                        "patient_search_result"
+                    ] = result
 
-                        model_version = analysis.get(
-                            "model_version",
-                            "N/A"
-                        )
+                    st.session_state[
+                        "patient_search_result_id"
+                    ] = int(patient_id)
 
-                        created_at = analysis.get(
-                            "created_at",
-                            "N/A"
-                        )
-
-                        image_path = analysis.get("image_path")
-
-                        with st.expander(
-                            f"Analysis #{analysis_id} — {disease}"
-                        ):
-
-                            info_col1, info_col2 = st.columns(2)
-
-                            with info_col1:
-                                st.write("**Prediction:**")
-                                st.write(disease)
-
-                                st.write("**Model:**")
-                                st.write(model_version)
-
-                            with info_col2:
-                                st.write("**Confidence:**")
-
-                                if confidence is not None:
-                                    st.write(
-                                        f"{float(confidence):.2f}%"
-                                    )
-                                else:
-                                    st.write("N/A")
-
-                                st.write("**Date:**")
-                                st.write(created_at)
-
-                            if image_path:
-                                st.write("**Image Path:**")
-                                st.code(image_path, language=None)
+                    st.session_state["last_patient_id"] = int(
+                        patient_id
+                    )
 
             elif response.status_code == 404:
 
@@ -297,31 +452,214 @@ with search_col:
                 )
 
             else:
+
                 st.error(
-                    f"Unable to retrieve patient. "
-                    f"Server returned {response.status_code}."
+                    "Unable to retrieve patient. "
+                    f"Server returned HTTP {response.status_code}."
                 )
 
-                try:
-                    st.json(response.json())
-                except Exception:
-                    st.write(response.text)
+                error_data = safe_response_json(response)
+
+                if error_data:
+                    st.json(error_data)
+
+                else:
+                    st.write(response.text[:1000])
+
+        except requests.exceptions.Timeout:
+
+            st.error(
+                "Patient search timed out. Please try again."
+            )
 
         except requests.exceptions.ConnectionError:
+
             st.error(
                 "Backend server is not running. "
                 "Please start FastAPI on port 8001."
             )
 
+        except requests.exceptions.RequestException as error:
+
+            st.error(
+                f"Network error: {str(error)}"
+            )
+
         except Exception as error:
-            st.error(f"An error occurred: {str(error)}")
+
+            st.error(
+                f"An unexpected error occurred: {str(error)}"
+            )
+
+
+# ============================================================
+# DISPLAY SEARCH RESULTS
+# ============================================================
+
+search_result = st.session_state.get(
+    "patient_search_result"
+)
+
+search_result_id = st.session_state.get(
+    "patient_search_result_id"
+)
+
+if (
+    isinstance(search_result, dict)
+    and search_result_id == int(patient_id)
+):
+
+    patient_info = search_result["patient"]
+    history = search_result["history"]
+    total_analyses = search_result["total_analyses"]
+
+    st.divider()
+
+    st.success(
+        "Patient found successfully."
+    )
+
+    # ========================================================
+    # PATIENT INFORMATION
+    # ========================================================
+
+    st.markdown("### 👤 Patient Information")
+
+    col1, col2, col3, col4 = st.columns(4)
+
+    with col1:
+        st.metric(
+            "Patient ID",
+            safe_text(patient_info["patient_id"])
+        )
+
+    with col2:
+        st.metric(
+            "Name",
+            safe_text(patient_info["name"])
+        )
+
+    with col3:
+        st.metric(
+            "Age",
+            safe_text(patient_info["age"])
+        )
+
+    with col4:
+        st.metric(
+            "Gender",
+            safe_text(patient_info["gender"])
+        )
+
+    # ========================================================
+    # ANALYSIS HISTORY
+    # ========================================================
+
+    st.markdown("### 📋 Analysis History")
+
+    if not history:
+
+        st.info(
+            "This patient has no analysis records yet."
+        )
+
+    else:
+
+        st.success(
+            f"{total_analyses} analysis record(s) found."
+        )
+
+        for analysis_number, analysis in enumerate(
+            history,
+            start=1
+        ):
+
+            analysis_id = safe_text(
+                analysis.get("analysis_id"),
+                f"Record {analysis_number}"
+            )
+
+            disease = safe_text(
+                analysis.get(
+                    "predicted_disease",
+                    analysis.get(
+                        "prediction",
+                        analysis.get("disease", "Pending")
+                    )
+                ),
+                "Pending"
+            )
+
+            confidence = safe_confidence(
+                analysis.get("confidence")
+            )
+
+            model_version = safe_text(
+                analysis.get("model_version")
+            )
+
+            created_at = safe_text(
+                analysis.get("created_at")
+            )
+
+            image_path = safe_text(
+                analysis.get("image_path"),
+                ""
+            )
+
+            with st.expander(
+                f"Analysis #{analysis_id} — {disease}"
+            ):
+
+                info_col1, info_col2 = st.columns(2)
+
+                with info_col1:
+
+                    st.write("**Prediction:**")
+                    st.write(disease)
+
+                    st.write("**Model:**")
+                    st.write(model_version)
+
+                with info_col2:
+
+                    st.write("**Model Confidence:**")
+
+                    if confidence is not None:
+
+                        st.write(
+                            f"{confidence:.2f}%"
+                        )
+
+                    else:
+
+                        st.write("N/A")
+
+                    st.write("**Date:**")
+                    st.write(created_at)
+
+                if image_path:
+
+                    st.write("**Image Path:**")
+
+                    st.code(
+                        image_path,
+                        language=None
+                    )
+
+                st.caption(
+                    "AI predictions are informational and are "
+                    "not confirmed medical diagnoses."
+                )
 
 
 # ============================================================
 # MEDICAL DISCLAIMER
 # ============================================================
 
+st.divider()
 medical_disclaimer()
+
 
 # ============================================================
 # FOOTER

@@ -1,14 +1,7 @@
 
 import streamlit as st
 import requests
-
-from app.frontend.style import (
-    apply_skinai_style,
-    sidebar_navigation,
-    page_header,
-    medical_disclaimer,
-    footer
-)
+import math
 
 
 # ============================================================
@@ -25,6 +18,14 @@ st.set_page_config(
 # ============================================================
 # SHARED SKINAI DESIGN AND NAVIGATION
 # ============================================================
+
+from app.frontend.style import (
+    apply_skinai_style,
+    sidebar_navigation,
+    page_header,
+    medical_disclaimer,
+    footer
+)
 
 apply_skinai_style()
 sidebar_navigation()
@@ -45,10 +46,6 @@ BACKEND_URL = "http://127.0.0.1:8001"
 st.markdown("""
 <style>
 
-/* ============================================================
-   CHAT SECTION HEADINGS
-============================================================ */
-
 .chat-section {
     font-size: 20px;
     font-weight: 750;
@@ -56,10 +53,6 @@ st.markdown("""
     margin-bottom: 12px;
     color: var(--text-color) !important;
 }
-
-/* ============================================================
-   SUGGESTED QUESTION CARDS - FIXED TEXT VISIBILITY
-============================================================ */
 
 .chat-info-card {
     background-color: var(--secondary-background-color, #ffffff) !important;
@@ -69,7 +62,7 @@ st.markdown("""
     margin-bottom: 15px;
     min-height: 145px;
     box-shadow: 0 3px 12px rgba(0, 0, 0, 0.05);
-     transition: transform 0.2s ease, box-shadow 0.2s ease;
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
 }
 
 .chat-info-title {
@@ -92,24 +85,13 @@ st.markdown("""
     opacity: 1 !important;
 }
 
-/* ============================================================
-   CHAT MESSAGE CONTAINERS
-============================================================ */
-
 [data-testid="stChatMessage"] {
-
     background: var(--secondary-background-color) !important;
-
     border: 1px solid var(--skinai-border, rgba(128,128,128,0.25));
-
     border-radius: 14px;
-
     padding: 15px;
-
     margin-bottom: 12px;
 }
-
-/* Ensure chat message text is readable */
 
 [data-testid="stChatMessage"] p,
 [data-testid="stChatMessage"] li,
@@ -120,84 +102,51 @@ st.markdown("""
 [data-testid="stChatMessage"] h3,
 [data-testid="stChatMessage"] h4,
 [data-testid="stChatMessage"] span {
-
     color: var(--text-color) !important;
 }
-
-/* Code blocks inside chat */
 
 [data-testid="stChatMessage"] pre,
 [data-testid="stChatMessage"] code {
-
     color: var(--text-color) !important;
 }
 
-/* ============================================================
-   CHAT INPUT
-============================================================ */
-
 [data-testid="stChatInput"] {
-
     border-radius: 12px;
 }
 
 [data-testid="stChatInput"] textarea {
-
     color: var(--text-color) !important;
-
     background: var(--secondary-background-color) !important;
-
     caret-color: var(--text-color) !important;
 }
 
 [data-testid="stChatInput"] textarea::placeholder {
-
     color: var(--text-color) !important;
-
     opacity: 0.60 !important;
 }
 
-/* ============================================================
-   METRIC TEXT
-============================================================ */
-
 [data-testid="stMetricLabel"],
 [data-testid="stMetricValue"] {
-
     color: var(--text-color) !important;
 }
-
-/* ============================================================
-   CAPTIONS AND GENERAL PAGE TEXT
-============================================================ */
 
 [data-testid="stCaptionContainer"] {
-
     color: var(--text-color) !important;
-
     opacity: 0.80;
 }
-
-/* ============================================================
-   RESPONSIVE DESIGN
-============================================================ */
 
 @media (max-width: 768px) {
 
     .chat-info-card {
-
         padding: 16px;
-
         min-height: auto;
     }
 
     .chat-info-title {
-
         font-size: 15px;
     }
 
     .chat-info-text {
-
         font-size: 13px;
     }
 
@@ -205,6 +154,79 @@ st.markdown("""
 
 </style>
 """, unsafe_allow_html=True)
+
+
+# ============================================================
+# HELPER FUNCTIONS
+# ============================================================
+
+def safe_confidence(value):
+
+    try:
+        confidence = float(value)
+
+        if not math.isfinite(confidence):
+            return None
+
+        return max(0.0, min(100.0, confidence))
+
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def safe_text(value, default="N/A"):
+
+    if value is None:
+        return default
+
+    value = str(value).strip()
+
+    return value if value else default
+
+
+def get_current_analysis():
+
+    analysis = st.session_state.get("last_analysis")
+
+    if isinstance(analysis, dict):
+        return analysis
+
+    return None
+
+
+def get_prediction_from_analysis(analysis):
+
+    if not analysis:
+        return "Unknown"
+
+    return safe_text(
+        analysis.get("prediction"),
+        "Unknown"
+    )
+
+
+def get_backend_answer(response):
+
+    try:
+        data = response.json()
+
+    except (ValueError, requests.exceptions.JSONDecodeError):
+        return None
+
+    if not isinstance(data, dict):
+        return None
+
+    answer = data.get("response")
+
+    if not answer:
+        answer = data.get("answer")
+
+    if not isinstance(answer, str):
+        return None
+
+    answer = answer.strip()
+
+    return answer if answer else None
 
 
 # ============================================================
@@ -221,32 +243,19 @@ page_header(
 # CURRENT ANALYSIS
 # ============================================================
 
-last_analysis = st.session_state.get("last_analysis")
+last_analysis = get_current_analysis()
 
 last_patient_id = st.session_state.get("last_patient_id")
-
 
 st.markdown("### 1. Current Analysis")
 
 if last_analysis:
 
-    prediction = last_analysis.get(
-        "prediction",
-        "N/A"
+    prediction = get_prediction_from_analysis(last_analysis)
+
+    confidence = safe_confidence(
+        last_analysis.get("confidence")
     )
-
-    confidence = last_analysis.get(
-        "confidence",
-        0
-    )
-
-    try:
-
-        confidence = float(confidence)
-
-    except (TypeError, ValueError):
-
-        confidence = 0.0
 
     col1, col2, col3 = st.columns(3)
 
@@ -254,7 +263,7 @@ if last_analysis:
 
         st.metric(
             "Patient ID",
-            last_patient_id if last_patient_id else "N/A"
+            safe_text(last_patient_id)
         )
 
     with col2:
@@ -268,7 +277,7 @@ if last_analysis:
 
         st.metric(
             "AI Confidence",
-            f"{confidence:.2f}%"
+            f"{confidence:.2f}%" if confidence is not None else "N/A"
         )
 
 else:
@@ -286,6 +295,45 @@ else:
 if "chat_messages" not in st.session_state:
 
     st.session_state.chat_messages = []
+
+
+if "chat_analysis_key" not in st.session_state:
+
+    st.session_state.chat_analysis_key = None
+
+
+# ============================================================
+# CHAT CONTEXT MANAGEMENT
+# ============================================================
+
+current_analysis_key = None
+
+if last_analysis:
+
+    current_analysis_key = (
+        str(last_patient_id or ""),
+        str(last_analysis.get("analysis_id", "")),
+        str(last_analysis.get("prediction", ""))
+    )
+
+
+# Clear old conversation when the active analysis changes.
+# General chat is retained when no analysis was previously selected.
+
+if (
+    st.session_state.chat_analysis_key is not None
+    and current_analysis_key != st.session_state.chat_analysis_key
+):
+
+    st.session_state.chat_messages = []
+
+    st.info(
+        "The active analysis has changed. "
+        "A new conversation has been started."
+    )
+
+
+st.session_state.chat_analysis_key = current_analysis_key
 
 
 # ============================================================
@@ -323,9 +371,21 @@ st.caption(
 
 for message in st.session_state.chat_messages:
 
-    with st.chat_message(message["role"]):
+    if not isinstance(message, dict):
+        continue
 
-        st.markdown(message["content"])
+    role = message.get("role")
+    content = message.get("content")
+
+    if role not in ("user", "assistant"):
+        continue
+
+    if not isinstance(content, str):
+        continue
+
+    with st.chat_message(role):
+
+        st.markdown(content)
 
 
 # ============================================================
@@ -343,164 +403,166 @@ question = st.chat_input(
 
 if question:
 
-    # --------------------------------------------------------
-    # SAVE AND DISPLAY USER QUESTION
-    # --------------------------------------------------------
+    question = question.strip()
 
-    st.session_state.chat_messages.append(
-        {
-            "role": "user",
-            "content": question
-        }
-    )
+    if question:
 
-    with st.chat_message("user"):
+        # ----------------------------------------------------
+        # SAVE AND DISPLAY USER QUESTION
+        # ----------------------------------------------------
 
-        st.markdown(question)
+        st.session_state.chat_messages.append(
+            {
+                "role": "user",
+                "content": question
+            }
+        )
+
+        with st.chat_message("user"):
+
+            st.markdown(question)
 
 
-    # --------------------------------------------------------
-    # GET CURRENT PREDICTION
-    # --------------------------------------------------------
+        # ----------------------------------------------------
+        # GET CURRENT PREDICTION
+        # ----------------------------------------------------
 
-    current_prediction = "Unknown"
-
-    if last_analysis:
-
-        current_prediction = last_analysis.get(
-            "prediction",
-            "Unknown"
+        current_prediction = get_prediction_from_analysis(
+            last_analysis
         )
 
 
-    # --------------------------------------------------------
-    # PREPARE BACKEND REQUEST
-    # --------------------------------------------------------
+        # ----------------------------------------------------
+        # PREPARE BACKEND REQUEST
+        # ----------------------------------------------------
 
-    payload = {
-        "disease": current_prediction,
-        "question": question
-    }
-
-
-    # --------------------------------------------------------
-    # GET ASSISTANT RESPONSE
-    # --------------------------------------------------------
-
-    with st.chat_message("assistant"):
-
-        with st.spinner(
-            "SkinAI is preparing a response..."
-        ):
-
-            try:
-
-                response = requests.post(
-                    f"{BACKEND_URL}/chatbot",
-                    json=payload,
-                    timeout=30
-                )
+        payload = {
+            "disease": current_prediction,
+            "question": question
+        }
 
 
-                # ============================================
-                # SUCCESS
-                # ============================================
+        # ----------------------------------------------------
+        # GET ASSISTANT RESPONSE
+        # ----------------------------------------------------
 
-                if response.status_code == 200:
+        with st.chat_message("assistant"):
 
-                    data = response.json()
+            with st.spinner(
+                "SkinAI is preparing a response..."
+            ):
 
-                    answer = data.get(
-                        "response",
-                        data.get(
-                            "answer",
-                            "No response received."
+                try:
+
+                    response = requests.post(
+                        f"{BACKEND_URL}/chatbot",
+                        json=payload,
+                        timeout=30
+                    )
+
+
+                    # ========================================
+                    # SUCCESS
+                    # ========================================
+
+                    if response.status_code == 200:
+
+                        answer = get_backend_answer(response)
+
+                        if answer:
+
+                            st.markdown(answer)
+
+                            st.session_state.chat_messages.append(
+                                {
+                                    "role": "assistant",
+                                    "content": answer
+                                }
+                            )
+
+                        else:
+
+                            st.error(
+                                "The backend returned an empty "
+                                "or invalid chatbot response."
+                            )
+
+
+                    # ========================================
+                    # VALIDATION ERROR
+                    # ========================================
+
+                    elif response.status_code == 422:
+
+                        st.error(
+                            "The chatbot request format was rejected "
+                            "by the backend."
                         )
-                    )
 
-                    st.markdown(answer)
+                        try:
+                            st.json(response.json())
 
-                    st.session_state.chat_messages.append(
-                        {
-                            "role": "assistant",
-                            "content": answer
-                        }
-                    )
+                        except ValueError:
+                            st.caption(response.text[:1000])
+
+
+                    # ========================================
+                    # OTHER BACKEND ERRORS
+                    # ========================================
+
+                    else:
+
+                        st.error(
+                            f"Chatbot request failed. "
+                            f"Server returned {response.status_code}."
+                        )
+
+                        try:
+                            st.json(response.json())
+
+                        except ValueError:
+                            st.caption(response.text[:1000])
 
 
                 # ============================================
-                # VALIDATION ERROR
+                # CONNECTION ERROR
                 # ============================================
 
-                elif response.status_code == 422:
+                except requests.exceptions.ConnectionError:
 
                     st.error(
-                        "The chatbot request format was rejected "
-                        "by the backend."
+                        "Backend server is not running. "
+                        "Please start FastAPI on port 8001."
                     )
 
-                    try:
-
-                        st.json(response.json())
-
-                    except Exception:
-
-                        pass
-
 
                 # ============================================
-                # OTHER BACKEND ERRORS
+                # TIMEOUT
                 # ============================================
 
-                else:
+                except requests.exceptions.Timeout:
 
                     st.error(
-                        f"Chatbot request failed. "
-                        f"Server returned {response.status_code}."
+                        "The chatbot took too long to respond. "
+                        "Please try again."
                     )
 
-                    try:
 
-                        st.json(response.json())
+                # ============================================
+                # GENERAL REQUEST ERROR
+                # ============================================
 
-                    except Exception:
+                except requests.exceptions.RequestException as error:
 
-                        pass
+                    st.error(
+                        f"Network error: {str(error)}"
+                    )
 
+                except Exception as error:
 
-            # ================================================
-            # CONNECTION ERROR
-            # ================================================
-
-            except requests.exceptions.ConnectionError:
-
-                st.error(
-                    "Backend server is not running. "
-                    "Please start FastAPI on port 8001."
-                )
-
-
-            # ================================================
-            # TIMEOUT
-            # ================================================
-
-            except requests.exceptions.Timeout:
-
-                st.error(
-                    "The chatbot took too long to respond. "
-                    "Please try again."
-                )
-
-
-            # ================================================
-            # GENERAL ERROR
-            # ================================================
-
-            except Exception as error:
-
-                st.error(
-                    f"An error occurred: {str(error)}"
-                )
+                    st.error(
+                        f"An unexpected error occurred: {str(error)}"
+                    )
 
 
 # ============================================================
@@ -510,49 +572,101 @@ if question:
 st.markdown("### 3. Suggested Questions")
 
 st.caption(
-    "These questions can help you understand skin conditions."
+    "Choose a question to copy it into the chat input area."
 )
 
-col1, col2, col3 = st.columns(3)
+suggestions = [
+    (
+        "💡 Symptoms",
+        "What are the common symptoms of this skin condition?"
+    ),
+    (
+        "🔍 Possible Causes",
+        "What are the possible causes of this condition?"
+    ),
+    (
+        "🩺 Medical Guidance",
+        "When should I consult a dermatologist?"
+    ),
+    (
+        "🥗 Food and Nutrition",
+        "What foods should I eat for general skin health?"
+    ),
+    (
+        "💧 Hydration",
+        "How much water should I drink for healthy skin?"
+    ),
+    (
+        "🌤️ Climate and Skin",
+        "Does hot and humid weather affect my skin?"
+    ),
+    (
+        "🧴 Itching and Irritation",
+        "Why might my skin be itching?"
+    ),
+    (
+        "💊 Medicine Information",
+        "What medicine information is available for this condition?"
+    ),
+    (
+        "🛡️ Prevention",
+        "How can I protect my skin and prevent problems?"
+    )
+]
 
-with col1:
 
-    st.markdown("""
-    <div class="chat-info-card">
-        <div class="chat-info-title">
-            💡 Symptoms
-        </div>
-        <div class="chat-info-text">
-            What are the common symptoms of this skin condition?
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+suggestion_columns = st.columns(3)
 
-with col2:
+for index, (title, suggestion) in enumerate(suggestions):
 
-    st.markdown("""
-    <div class="chat-info-card">
-        <div class="chat-info-title">
-            🔍 Possible Causes
-        </div>
-        <div class="chat-info-text">
-            What are the possible causes of this condition?
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+    with suggestion_columns[index % 3]:
 
-with col3:
+        st.markdown(
+            f"""
+            <div class="chat-info-card">
+                <div class="chat-info-title">
+                    {title}
+                </div>
+                <div class="chat-info-text">
+                    {suggestion}
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
 
-    st.markdown("""
-    <div class="chat-info-card">
-        <div class="chat-info-title">
-            🩺 Medical Guidance
-        </div>
-        <div class="chat-info-text">
-            When should I consult a dermatologist?
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+        if st.button(
+            "Use this question",
+            key=f"chat_suggestion_{index}",
+            use_container_width=True
+        ):
+
+            st.session_state["suggested_chat_question"] = suggestion
+
+            st.session_state["chat_prefill_notice"] = True
+
+            st.rerun()
+
+
+# ============================================================
+# SUGGESTED QUESTION NOTICE
+# ============================================================
+
+if st.session_state.get("chat_prefill_notice"):
+
+    suggestion = st.session_state.get(
+        "suggested_chat_question",
+        ""
+    )
+
+    if suggestion:
+
+        st.info(
+            f"Suggested question selected: {suggestion}\n\n"
+            "Copy it into the chat input above to send it."
+        )
+
+    st.session_state.chat_prefill_notice = False
 
 
 # ============================================================

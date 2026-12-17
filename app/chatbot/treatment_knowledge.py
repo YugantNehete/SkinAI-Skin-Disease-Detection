@@ -1,6 +1,11 @@
 
 # ============================================================
 # SkinAI - Treatment, Medicine and Prevention Knowledge
+# Educational information only. Not a diagnostic or prescribing tool.
+# ============================================================
+
+# ============================================================
+# MEDICAL REFERENCES
 # ============================================================
 
 MEDICAL_SOURCES = [
@@ -151,15 +156,18 @@ CONDITION_GUIDANCE = {
 # MEDICINE INFORMATION
 # ============================================================
 
+MALIGNANT_CATEGORIES = [
+    "Malignant adnexal epithelial proliferations - Follicular",
+    "Malignant epidermal proliferations",
+    "Malignant melanocytic proliferations (Melanoma)"
+]
+
+
 def get_medicine_guidance(disease):
 
-    malignant_categories = [
-        "Malignant adnexal epithelial proliferations - Follicular",
-        "Malignant epidermal proliferations",
-        "Malignant melanocytic proliferations (Melanoma)"
-    ]
+    disease = str(disease or "").strip()
 
-    if disease in malignant_categories:
+    if disease in MALIGNANT_CATEGORIES:
         return (
             "### Medicine information\n\n"
             "Some confirmed skin cancers may require medicines as part "
@@ -171,7 +179,8 @@ def get_medicine_guidance(disease):
             "the diagnosis and decide whether medication is needed.\n\n"
             "**Important:** Do not start cancer medicines, steroid creams, "
             "antibiotics or other prescription treatments based only "
-            "on an AI image prediction."
+            "on an AI image prediction.\n\n"
+            "**SkinAI does not prescribe medicines or dosages.**"
         )
 
     return (
@@ -191,6 +200,9 @@ def get_medicine_guidance(disease):
 # ============================================================
 
 def get_condition_guidance(disease, topic):
+
+    disease = str(disease or "").strip()
+    topic = str(topic or "").strip().lower()
 
     data = CONDITION_GUIDANCE.get(disease)
 
@@ -236,8 +248,16 @@ def get_medical_sources():
     output = ["### Medical references"]
 
     for source in MEDICAL_SOURCES:
-        output.append(
-            f"- [{source['name']}]({source['url']})"
-        )
+
+        if not isinstance(source, dict):
+            continue
+
+        name = str(source.get("name") or "").strip()
+        url = str(source.get("url") or "").strip()
+
+        if not name or not url.startswith("https://"):
+            continue
+
+        output.append(f"- [{name}]({url})")
 
     return "\n".join(output)

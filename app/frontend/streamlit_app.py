@@ -53,7 +53,150 @@ def load_dashboard_stats():
 
     response.raise_for_status()
 
-    return response.json()
+    data = response.json()
+
+    if not isinstance(data, dict):
+        raise ValueError(
+            "Backend returned an invalid dashboard response."
+        )
+
+    return data
+
+
+# ============================================================
+# DATA VALIDATION HELPERS
+# ============================================================
+
+def safe_number(value, default=0.0):
+
+    try:
+
+        if value is None or isinstance(value, bool):
+            return default
+
+        number = float(value)
+
+        if not pd.notna(number):
+            return default
+
+        return number
+
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def prepare_distribution_data(distribution):
+
+    if not isinstance(distribution, list) or not distribution:
+        return pd.DataFrame(
+            columns=["condition", "count"]
+        )
+
+    df = pd.DataFrame(distribution)
+
+    required_columns = {
+        "condition",
+        "count"
+    }
+
+    if not required_columns.issubset(df.columns):
+        return pd.DataFrame(
+            columns=["condition", "count"]
+        )
+
+    df = df[
+        ["condition", "count"]
+    ].copy()
+
+    df["condition"] = (
+        df["condition"]
+        .fillna("Unknown category")
+        .astype(str)
+    )
+
+    df["count"] = pd.to_numeric(
+        df["count"],
+        errors="coerce"
+    )
+
+    df = df[
+        df["count"].notna()
+        & (df["count"] >= 0)
+    ]
+
+    df = df.sort_values(
+        "count",
+        ascending=False
+    )
+
+    return df
+
+
+def prepare_recent_analyses(recent_records):
+
+    if not isinstance(recent_records, list) or not recent_records:
+        return pd.DataFrame()
+
+    valid_records = [
+        record
+        for record in recent_records
+        if isinstance(record, dict)
+    ]
+
+    if not valid_records:
+        return pd.DataFrame()
+
+    df = pd.DataFrame(valid_records)
+
+    display_columns = [
+        "analysis_id",
+        "patient_name",
+        "predicted_disease",
+        "confidence",
+        "model_version",
+        "created_at"
+    ]
+
+    available_columns = [
+        column
+        for column in display_columns
+        if column in df.columns
+    ]
+
+    if not available_columns:
+        return pd.DataFrame()
+
+    df = df[available_columns].copy()
+
+    if "confidence" in df.columns:
+
+        df["confidence"] = pd.to_numeric(
+            df["confidence"],
+            errors="coerce"
+        )
+
+        df["confidence"] = df["confidence"].round(2)
+
+    if "created_at" in df.columns:
+
+        df["created_at"] = (
+            df["created_at"]
+            .fillna("Not available")
+            .astype(str)
+        )
+
+    df = df.rename(
+        columns={
+            "analysis_id": "Analysis ID",
+            "patient_name": "Patient",
+            "predicted_disease": "AI Prediction",
+            "confidence": "Confidence (%)",
+            "model_version": "Model",
+            "created_at": "Date"
+        }
+    )
+
+    return df
 
 
 # ============================================================
@@ -76,6 +219,156 @@ st.markdown("""
     padding-top: 2rem !important;
 }
 
+
+/* ============================================================
+   METRIC CARDS - BASE STYLE
+============================================================ */
+
+[data-testid="stMetric"] {
+
+    background: var(--secondary-background-color, #ffffff) !important;
+
+    border: 1px solid var(--skinai-border, rgba(128,128,128,0.25)) !important;
+
+    border-radius: 14px !important;
+
+    padding: 17px 18px !important;
+
+    min-height: 112px;
+
+    height: 100%;
+
+    box-shadow: 0 3px 12px rgba(0,0,0,0.05);
+
+    overflow-wrap: anywhere;
+
+    word-break: normal;
+
+    transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+
+/* ============================================================
+   METRIC LABEL
+============================================================ */
+
+[data-testid="stMetricLabel"],
+[data-testid="stMetricLabel"] p,
+[data-testid="stMetricLabel"] label {
+
+    color: var(--text-color) !important;
+
+    font-size: 14px !important;
+
+    font-weight: 700 !important;
+
+    line-height: 1.5 !important;
+
+    white-space: normal !important;
+
+    opacity: 1 !important;
+}
+
+
+/* ============================================================
+   METRIC VALUE
+============================================================ */
+
+[data-testid="stMetricValue"],
+[data-testid="stMetricValue"] div {
+
+    color: var(--text-color) !important;
+
+    font-size: clamp(22px, 2vw, 31px) !important;
+
+    font-weight: 800 !important;
+
+    line-height: 1.3 !important;
+
+    overflow-wrap: anywhere;
+
+    opacity: 1 !important;
+}
+
+
+/* ============================================================
+   METRIC DELTA
+============================================================ */
+
+[data-testid="stMetricDelta"] {
+
+    font-size: 12px !important;
+}
+
+
+/* ============================================================
+   DARK THEME - HIGH CONTRAST
+============================================================ */
+
+html[data-theme="dark"] [data-testid="stMetric"],
+[data-theme="dark"] [data-testid="stMetric"] {
+
+    background: #202b3b !important;
+
+    border: 1px solid #3b4a60 !important;
+
+    box-shadow: 0 4px 15px rgba(0,0,0,0.25);
+}
+
+html[data-theme="dark"] [data-testid="stMetricLabel"],
+html[data-theme="dark"] [data-testid="stMetricLabel"] p,
+html[data-theme="dark"] [data-testid="stMetricLabel"] label,
+[data-theme="dark"] [data-testid="stMetricLabel"],
+[data-theme="dark"] [data-testid="stMetricLabel"] p {
+
+    color: #e5edf7 !important;
+
+    opacity: 1 !important;
+}
+
+html[data-theme="dark"] [data-testid="stMetricValue"],
+html[data-theme="dark"] [data-testid="stMetricValue"] div,
+[data-theme="dark"] [data-testid="stMetricValue"],
+[data-theme="dark"] [data-testid="stMetricValue"] div {
+
+    color: #ffffff !important;
+
+    opacity: 1 !important;
+}
+
+
+/* ============================================================
+   LIGHT THEME - HIGH CONTRAST
+============================================================ */
+
+html[data-theme="light"] [data-testid="stMetric"],
+[data-theme="light"] [data-testid="stMetric"] {
+
+    background: #ffffff !important;
+
+    border: 1px solid #dbe3ed !important;
+
+    box-shadow: 0 3px 12px rgba(0,0,0,0.05);
+}
+
+html[data-theme="light"] [data-testid="stMetricLabel"],
+html[data-theme="light"] [data-testid="stMetricLabel"] p,
+html[data-theme="light"] [data-testid="stMetricLabel"] label,
+[data-theme="light"] [data-testid="stMetricLabel"],
+[data-theme="light"] [data-testid="stMetricLabel"] p {
+
+    color: #334155 !important;
+}
+
+html[data-theme="light"] [data-testid="stMetricValue"],
+html[data-theme="light"] [data-testid="stMetricValue"] div,
+[data-theme="light"] [data-testid="stMetricValue"],
+[data-theme="light"] [data-testid="stMetricValue"] div {
+
+    color: #111827 !important;
+}
+
+
 /* ============================================================
    PLATFORM OVERVIEW CARDS
 ============================================================ */
@@ -92,7 +385,7 @@ st.markdown("""
 
     border: 1px solid var(--skinai-border, rgba(128,128,128,0.25));
 
-    min-height: 175px;
+    min-height: 180px;
 
     height: 100%;
 
@@ -101,6 +394,8 @@ st.markdown("""
     margin-bottom: 15px;
 
     transition: transform 0.2s ease, box-shadow 0.2s ease;
+
+    overflow-wrap: anywhere;
 }
 
 .info-card:hover {
@@ -119,7 +414,7 @@ st.markdown("""
 
 .card-title {
 
-    font-size: 18px;
+    font-size: 17px;
 
     font-weight: 750;
 
@@ -129,7 +424,7 @@ st.markdown("""
 
     margin-bottom: 8px;
 
-    line-height: 1.4;
+    line-height: 1.45;
 }
 
 .card-text {
@@ -138,12 +433,13 @@ st.markdown("""
 
     color: var(--text-color, #111827) !important;
 
-    opacity: 0.78;
-
     line-height: 1.65;
 
     margin-top: 7px;
+
+    opacity: 0.9;
 }
+
 
 /* ============================================================
    WORKFLOW CARDS
@@ -161,13 +457,15 @@ st.markdown("""
 
     padding: 20px;
 
-    min-height: 125px;
+    min-height: 135px;
 
     height: 100%;
 
     box-shadow: 0 3px 12px rgba(0,0,0,0.05);
 
     transition: transform 0.2s ease, box-shadow 0.2s ease;
+
+    overflow-wrap: anywhere;
 }
 
 .workflow-step:hover {
@@ -203,12 +501,13 @@ st.markdown("""
 
     color: var(--text-color, #111827) !important;
 
-    opacity: 0.75;
+    opacity: 0.85;
 
     margin-top: 7px;
 
     line-height: 1.5;
 }
+
 
 /* ============================================================
    DASHBOARD SECTION SPACING
@@ -221,9 +520,41 @@ st.markdown("""
     margin-bottom: 18px;
 }
 
+
+/* ============================================================
+   DATA TABLE
+============================================================ */
+
+[data-testid="stDataFrame"] {
+
+    width: 100% !important;
+
+    border-radius: 10px;
+
+    overflow: hidden;
+}
+
+
 /* ============================================================
    RESPONSIVE DESIGN
 ============================================================ */
+
+@media (max-width: 1100px) {
+
+    [data-testid="stMainBlockContainer"] {
+
+        padding-left: 1.5rem !important;
+
+        padding-right: 1.5rem !important;
+    }
+
+    .info-card {
+
+        min-height: 175px;
+
+        padding: 18px;
+    }
+}
 
 @media (max-width: 900px) {
 
@@ -244,6 +575,15 @@ st.markdown("""
     .workflow-step {
 
         padding: 16px;
+
+        min-height: 125px;
+    }
+
+    [data-testid="stMetric"] {
+
+        padding: 14px !important;
+
+        min-height: 100px;
     }
 }
 
@@ -274,7 +614,8 @@ try:
     if dashboard_data.get("status") != "success":
 
         st.warning(
-            "Dashboard statistics are currently unavailable."
+            "Dashboard statistics are currently unavailable. "
+            "Please check the backend response."
         )
 
     else:
@@ -287,55 +628,98 @@ try:
             "prediction_distribution", []
         )
 
+        if not isinstance(recent_records, list):
+            recent_records = []
+
+        if not isinstance(distribution, list):
+            distribution = []
+
+        distribution_df = prepare_distribution_data(
+            distribution
+        )
+
+        recent_df = prepare_recent_analyses(
+            recent_records
+        )
+
         # ----------------------------------------------------
         # AVERAGE CONFIDENCE
         # ----------------------------------------------------
 
-        confidence_values = [
-            float(record["confidence"])
-            for record in recent_records
-            if record.get("confidence") is not None
-        ]
+        confidence_values = []
+
+        for record in recent_records:
+
+            if not isinstance(record, dict):
+                continue
+
+            confidence = safe_number(
+                record.get("confidence"),
+                default=None
+            )
+
+            if confidence is not None and 0 <= confidence <= 100:
+                confidence_values.append(confidence)
 
         average_confidence = (
             sum(confidence_values) / len(confidence_values)
-            if confidence_values else 0
+            if confidence_values else None
         )
 
         # ----------------------------------------------------
         # METRIC CARDS
         # ----------------------------------------------------
 
-        metric1, metric2, metric3, metric4 = st.columns(4)
+        metric1, metric2, metric3, metric4 = st.columns(
+            4,
+            gap="medium"
+        )
 
         with metric1:
 
             st.metric(
-                "👤 Total Patients",
-                dashboard_data.get("total_patients", 0)
+                label="👤 Total Patients",
+                value=safe_number(
+                    dashboard_data.get("total_patients")
+                )
             )
 
         with metric2:
 
             st.metric(
-                "🔬 Total Analyses",
-                dashboard_data.get("total_analyses", 0)
+                label="🔬 Total Analyses",
+                value=safe_number(
+                    dashboard_data.get("total_analyses")
+                )
             )
 
         with metric3:
 
             st.metric(
-                "📊 Prediction Categories",
-                len(distribution)
+                label="📊 Prediction Categories",
+                value=len(distribution_df)
             )
 
         with metric4:
 
             st.metric(
-                "🎯 Avg. Confidence",
-                f"{average_confidence:.2f}%",
-                help="Average confidence across recent records returned by the API."
+                label="🎯 Avg. Confidence",
+                value=(
+                    f"{average_confidence:.2f}%"
+                    if average_confidence is not None
+                    else "N/A"
+                ),
+                help=(
+                    "Average confidence across the recent analysis "
+                    "records returned by the backend. This is not "
+                    "necessarily the average of all historical analyses."
+                )
             )
+
+        st.caption(
+            "Statistics are retrieved from the SkinAI backend database. "
+            "Average confidence uses the recent records returned by the API."
+        )
 
         st.success("🟢 SkinAI Backend Connected")
 
@@ -345,59 +729,40 @@ try:
         # PREDICTION DISTRIBUTION AND RECENT ANALYSES
         # ----------------------------------------------------
 
-        chart_col, recent_col = st.columns([1, 1.5])
-
-        # ----------------------------------------------------
-        # PREDICTION DISTRIBUTION
-        # ----------------------------------------------------
+        chart_col, recent_col = st.columns(
+            [1, 1.5],
+            gap="large"
+        )
 
         with chart_col:
 
             st.markdown("#### 📈 Prediction Distribution")
 
-            if distribution:
+            if not distribution_df.empty:
 
-                distribution_df = pd.DataFrame(distribution)
+                st.bar_chart(
+                    distribution_df.set_index("condition")["count"],
+                    use_container_width=True,
+                    height=350
+                )
 
-                required = {"condition", "count"}
+                top_condition = distribution_df.iloc[0]
 
-                if required.issubset(distribution_df.columns):
+                st.info(
+                    f"Most frequently recorded category: "
+                    f"**{top_condition['condition']}** "
+                    f"({top_condition['count']:g} records)"
+                )
 
-                    distribution_df["count"] = pd.to_numeric(
-                        distribution_df["count"],
-                        errors="coerce"
-                    ).fillna(0)
-
-                    distribution_df = distribution_df.sort_values(
-                        "count",
-                        ascending=False
-                    )
-
-                    st.bar_chart(
-                        distribution_df.set_index("condition")["count"],
-                        use_container_width=True
-                    )
-
-                    if not distribution_df.empty:
-
-                        top_condition = distribution_df.iloc[0]
-
-                        st.info(
-                            f"Most frequently recorded category: "
-                            f"**{top_condition['condition']}** "
-                            f"({int(top_condition['count'])} records)"
-                        )
-
-                else:
-
-                    st.warning(
-                        "Prediction distribution data has an unexpected format."
-                    )
+                st.caption(
+                    "Counts represent recorded AI prediction categories, "
+                    "not confirmed disease diagnoses."
+                )
 
             else:
 
                 st.info(
-                    "No prediction records are available yet."
+                    "No valid prediction distribution records are available yet."
                 )
 
         # ----------------------------------------------------
@@ -408,52 +773,44 @@ try:
 
             st.markdown("#### 📋 Recent Analyses")
 
-            if recent_records:
+            if not recent_df.empty:
 
-                recent_df = pd.DataFrame(recent_records)
+                column_config = {}
 
-                display_columns = [
-                    "analysis_id",
-                    "patient_name",
-                    "predicted_disease",
-                    "confidence",
-                    "model_version",
-                    "created_at"
-                ]
+                if "Confidence (%)" in recent_df.columns:
 
-                available_columns = [
-                    column
-                    for column in display_columns
-                    if column in recent_df.columns
-                ]
+                    column_config["Confidence (%)"] = (
+                        st.column_config.NumberColumn(
+                            "Confidence (%)",
+                            format="%.2f%%"
+                        )
+                    )
 
-                recent_df = recent_df[available_columns]
+                if "Analysis ID" in recent_df.columns:
 
-                recent_df = recent_df.rename(
-                    columns={
-                        "analysis_id": "Analysis ID",
-                        "patient_name": "Patient",
-                        "predicted_disease": "AI Prediction",
-                        "confidence": "Confidence (%)",
-                        "model_version": "Model",
-                        "created_at": "Date"
-                    }
-                )
+                    column_config["Analysis ID"] = (
+                        st.column_config.NumberColumn(
+                            "Analysis ID",
+                            format="%d"
+                        )
+                    )
 
                 st.dataframe(
                     recent_df,
                     use_container_width=True,
-                    hide_index=True
+                    hide_index=True,
+                    column_config=column_config
                 )
 
                 st.caption(
-                    f"Showing {len(recent_records)} recent records returned by the backend."
+                    f"Showing {len(recent_df)} recent records "
+                    "returned by the backend."
                 )
 
             else:
 
                 st.info(
-                    "No analyses have been recorded yet."
+                    "No recent analysis records are available yet."
                 )
 
         # ----------------------------------------------------
@@ -470,19 +827,22 @@ try:
         ):
 
             load_dashboard_stats.clear()
+
             st.rerun()
 
 
 except requests.exceptions.ConnectionError:
 
     st.warning(
-        "SkinAI backend is offline. Please start the FastAPI backend."
+        "SkinAI backend is offline. "
+        "Please start the FastAPI backend."
     )
 
 except requests.exceptions.Timeout:
 
     st.warning(
-        "The SkinAI backend took too long to respond."
+        "The SkinAI backend took too long to respond. "
+        "Please try refreshing the dashboard."
     )
 
 except requests.exceptions.RequestException as error:
@@ -504,7 +864,10 @@ except (ValueError, KeyError, TypeError) as error:
 
 st.markdown("### 🏥 Platform Overview")
 
-col1, col2, col3, col4 = st.columns(4)
+col1, col2, col3, col4 = st.columns(
+    4,
+    gap="medium"
+)
 
 with col1:
 
@@ -539,7 +902,7 @@ with col3:
         <div class="card-icon">🧠</div>
         <div class="card-title">Explainable AI</div>
         <div class="card-text">
-            Visualize the regions that influenced
+            Visualize the image regions that influenced
             the AI prediction.
         </div>
     </div>
@@ -570,7 +933,10 @@ st.caption(
     "to report generation."
 )
 
-workflow1, workflow2, workflow3 = st.columns(3)
+workflow1, workflow2, workflow3 = st.columns(
+    3,
+    gap="medium"
+)
 
 with workflow1:
 
@@ -610,7 +976,10 @@ with workflow3:
 
 st.write("")
 
-workflow4, workflow5, workflow6 = st.columns(3)
+workflow4, workflow5, workflow6 = st.columns(
+    3,
+    gap="medium"
+)
 
 with workflow4:
 
@@ -631,7 +1000,7 @@ with workflow5:
         <div class="workflow-number">05</div>
         <div class="workflow-title">💬 Medical Assistant</div>
         <div class="workflow-description">
-            Ask questions about the analysis.
+            Ask educational questions about skin conditions.
         </div>
     </div>
     """, unsafe_allow_html=True)
@@ -643,7 +1012,7 @@ with workflow6:
         <div class="workflow-number">06</div>
         <div class="workflow-title">📄 Report Generation</div>
         <div class="workflow-description">
-            Generate the analysis report.
+            Generate the analysis report for professional review.
         </div>
     </div>
     """, unsafe_allow_html=True)
@@ -657,7 +1026,10 @@ st.divider()
 
 st.markdown("### ⚡ Quick Actions")
 
-qa1, qa2, qa3 = st.columns(3)
+qa1, qa2, qa3 = st.columns(
+    3,
+    gap="medium"
+)
 
 with qa1:
 

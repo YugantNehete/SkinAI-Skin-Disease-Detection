@@ -1,283 +1,152 @@
-\# SkinAI – AI-Powered Skin Disease Detection
+# SkinAI – AI-Powered Skin Disease Detection
 
+An AI-powered skin lesion analysis platform built with **Vision Transformer (ViT-B/16)**, **Explainable AI**, FastAPI, and Streamlit.
 
+SkinAI is a final-year Artificial Intelligence and Data Science engineering project designed to demonstrate an end-to-end AI-assisted skin health application.
 
-SkinAI is an AI-powered skin disease detection platform developed as a final-year engineering project in Artificial Intelligence and Data Science.
+## Overview
 
+SkinAI analyzes uploaded skin lesion images using a trained deep learning model and presents AI-generated predictions with confidence scores, visual explanations, and supporting medical information.
 
+## Key Features
 
-It uses a Vision Transformer (ViT) deep learning model to analyze skin lesion images and provide AI-generated predictions, explainability visualizations, and supporting medical information.
+- **Skin Disease Classification:** Vision Transformer (ViT-B/16) model with eight skin lesion categories.
+- **Explainable AI:** Grad-CAM heatmaps to visualize image regions influencing predictions.
+- **Patient Management:** Patient registration and analysis history.
+- **Medical Information Assistant:** Knowledge-based information about symptoms, care, and prevention.
+- **Weather & Skin Health:** Climate-related skin health information.
+- **Population Health Analytics:** Aggregated analysis records and trend visualizations.
+- **PDF Medical Reports:** Downloadable reports with prediction probabilities.
+- **Dashboard:** Analysis statistics and system monitoring.
+- **REST API:** FastAPI backend with interactive API documentation.
 
+## Technology Stack
 
-
-\## Features
-
-
-
-\- \*\*AI Skin Disease Classification:\*\* Vision Transformer (ViT-B/16) based image classification across eight skin lesion categories.
-
-\- \*\*Explainable AI:\*\* Grad-CAM heatmaps to help visualize image regions influencing predictions.
-
-\- \*\*Patient Management:\*\* Register patients and maintain analysis history.
-
-\- \*\*Medical Information Assistant:\*\* Knowledge-based information about skin conditions, symptoms, care, and prevention.
-
-\- \*\*Weather \& Skin Health:\*\* Climate-related skin health information.
-
-\- \*\*Population Health Analytics:\*\* Explore aggregated analysis records and trends.
-
-\- \*\*PDF Medical Reports:\*\* Generate downloadable reports containing prediction results and class probabilities.
-
-\- \*\*Dashboard:\*\* View system statistics and analysis summaries.
-
-\- \*\*REST API:\*\* FastAPI backend integrated with a Streamlit frontend.
-
-
-
-\## Technology Stack
-
-
-
-| Component | Technology |
-
+| Area | Technology |
 |---|---|
-
-| Programming Language | Python |
-
+| Language | Python |
 | Deep Learning | PyTorch |
-
-| AI Architecture | Vision Transformer (ViT-B/16) |
-
+| Model | Vision Transformer (ViT-B/16) |
 | Explainable AI | Grad-CAM |
-
 | Backend | FastAPI |
-
 | Frontend | Streamlit |
-
 | Database | SQLite |
-
 | Data Processing | Pandas, NumPy |
-
 | Visualization | Plotly |
-
 | Image Processing | Pillow, OpenCV |
+| PDF Generation | ReportLab |
 
-| PDF Reports | ReportLab |
-
-
-
-\## Project Structure
-
-
+## Project Structure
 
 ```text
-
 SkinAI/
-
 ├── app/
-
 │   ├── backend/
-
 │   ├── chatbot/
-
 │   ├── frontend/
-
 │   │   └── pages/
-
 │   ├── models/
-
 │   ├── preprocessing/
-
 │   ├── reports/
-
 │   └── xai/
-
 ├── models/
-
 │   └── trained/
-
-│       └── class\_mapping.json
-
+│       └── class_mapping.json
 ├── .streamlit/
-
 ├── requirements.txt
-
-├── test\_report.py
-
-├── .gitignore
-
-└── README.md
-
+├── test_report.py
+├── README.md
+└── .gitignore
 ```
 
+## Installation and Setup
 
-
-\## Installation
-
-
-
-\### 1. Clone the repository
-
-
+### 1. Clone the repository
 
 ```bash
-
 git clone https://github.com/YugantNehete/SkinAI-Skin-Disease-Detection.git
-
 cd SkinAI-Skin-Disease-Detection
-
 ```
 
-
-
-\### 2. Create a virtual environment
-
-
+### 2. Create a virtual environment
 
 ```bash
-
 python -m venv .venv
-
 ```
 
-
-
-\### 3. Activate the environment
-
-
+### 3. Activate the environment
 
 Windows:
 
-
-
 ```bash
-
-.venv\\Scripts\\activate
-
+.venv\Scripts\activate
 ```
 
-
-
-\### 4. Install dependencies
-
-
+### 4. Install dependencies
 
 ```bash
-
 pip install -r requirements.txt
-
 ```
 
+## Trained Model Setup
 
+The trained model weights are not included in this public repository.
 
-\## Model Setup
-
-
-
-The trained model weights are not currently included in this public repository.
-
-
-
-The model file is expected at:
-
-
+Expected model location:
 
 ```text
-
-models/trained/skinai\_vit\_best.pth
-
+models/trained/skinai_vit_best.pth
 ```
 
+The class mapping file is included. A compatible trained model file must be placed at the expected location before using prediction features.
 
+## Run the Application
 
-The class mapping file is included in the repository.
-
-
-
-Place the compatible trained model weights at the expected location before running prediction features.
-
-
-
-\## Running the Application
-
-
-
-Start the FastAPI backend:
-
-
+### Start the backend
 
 ```bash
-
 python -m uvicorn app.backend.main:app --host 127.0.0.1 --port 8001
-
 ```
 
+### Start the frontend
 
-
-Open a second terminal, activate the virtual environment, and start Streamlit:
-
-
+Open another terminal, activate the virtual environment, and run:
 
 ```bash
-
-streamlit run app/frontend/streamlit\_app.py
-
+streamlit run app/frontend/streamlit_app.py
 ```
 
+### Application URLs
 
+| Service | URL |
+|---|---|
+| Streamlit Frontend | http://localhost:8501 |
+| FastAPI Backend | http://127.0.0.1:8001 |
+| API Documentation | http://127.0.0.1:8001/docs |
 
-Application URLs:
-
-
-
-\- Frontend: http://localhost:8501
-
-\- Backend API: http://127.0.0.1:8001
-
-\- API documentation: http://127.0.0.1:8001/docs
-
-
-
-\## Dataset
-
-
+## Dataset
 
 The project was developed using the HAM10000 skin lesion image dataset.
 
+Dataset images and metadata are not included in this repository. Obtain the dataset from its original distribution source and review its applicable license and usage conditions before using or redistributing it.
 
+## Medical Disclaimer
 
-The dataset images and metadata are not included in this repository. Users should obtain the dataset from its original distribution source and review its applicable license and usage conditions before using or redistributing it.
+SkinAI is an educational and research-oriented AI-assisted application. Its predictions are not confirmed medical diagnoses and must not replace professional medical examination, clinical judgment, or treatment.
 
+Always consult a qualified dermatologist or healthcare professional for medical advice.
 
+## Privacy
 
-\## Important Medical Disclaimer
+Patient records, uploaded images, local databases, generated reports, and other private application data are excluded from this public repository.
 
+## Author
 
+**Yugant Nehete**
 
-SkinAI is an educational and research-oriented AI-assisted tool. Its predictions are not confirmed medical diagnoses and must not replace professional medical examination, clinical judgment, or treatment.
-
-
-
-Users should consult a qualified dermatologist or healthcare professional for medical advice.
-
-
-
-\## Privacy
-
-
-
-Patient records, local databases, uploaded images, generated reports, and other private application data are excluded from this public repository.
-
-
-
-\## Author
-
-
-
-\*\*Yugant Nehete\*\*
-
-
-
-Final-Year Engineering Project
-
+Final-Year Engineering Project  
 Artificial Intelligence and Data Science
+
+---
+
+If you find this project interesting, feel free to explore the repository and its implementation.
